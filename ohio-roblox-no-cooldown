@@ -1,0 +1,41 @@
+local UserInputService = game:GetService("UserInputService")
+local workspace = game:GetService("Workspace")
+
+local active = false
+local originalDurations = {}
+
+local function updatePrompt(prompt)
+    if active then
+        if originalDurations[prompt] == nil then
+            originalDurations[prompt] = prompt.HoldDuration
+        end
+        prompt.HoldDuration = 0
+    elseif originalDurations[prompt] ~= nil then
+        prompt.HoldDuration = originalDurations[prompt]
+        originalDurations[prompt] = nil
+    end
+end
+
+local function toggle()
+    active = not active
+    print("Instant Prompts:", active and "ON" or "OFF")
+
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("ProximityPrompt") then
+            updatePrompt(v)
+        end
+    end
+end
+
+workspace.DescendantAdded:Connect(function(v)
+    if v:IsA("ProximityPrompt") and active then
+        updatePrompt(v)
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.K then
+        toggle()
+    end
+end)
