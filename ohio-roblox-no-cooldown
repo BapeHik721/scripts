@@ -37,5 +37,182 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.K then
         toggle()
+
+
+--!nocheck
+--[[
+	Снятие кулдаунов (клиентская часть игры "Огайо").
+
+	ЧТО СНИМАЕТСЯ:
+	  • Spirit Kunai — рывок (2.5с), прыжковый рывок (1.5с),
+	    спец-рывок (7с заряд + 6с прыжковый спец). Всё через таймеры-апвэлью модуля.
+	  • Keycard — 1с между использованиями.
+	  • Handcuffs — 5с между использованиями.
+	  • Fists / Melee — item.debounce (0.175..2с) -> 0.
+	  • Gun — item.fireDebounce (0.05..1.6с) -> 0, burstShotDebounce -> 0.
+	  • Candy Bucket — 10с на всплывающее сообщение (косметика).
+	  • item.dropCooldown -> 0 (только текст в диалоге; сам дроп проверяет сервер).
+
+	ЧТО НЕЛЬЗЯ СНЯТЬ С КЛИЕНТА (это делает сервер):
+	  • maxAmmo у расходников (кофе/патроны) — сервер не даст купить сверх лимита.
+	  • Перезарядку оружия — ею управляет сервер (reloadTime).
+	  • Кулдаун дропа предметов — проверка в attemptDrop на сервере.
+	  • Любые проверки customAction / useConsumable, если сервер их ограничивает.
+
+	Использование:
+	  выполнить файл. Работает до реджойна (скрипты клиента перезагружаются).
+	  getgenv().__noCooldowns.stop()   -- выключить и вернуть оригинальный onInput
+	  getgenv().__noCooldowns.reset()  -- принудительно обнулить таймеры сейчас
+]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local devv = require(ReplicatedStorage.devv)
+local inv = devv.load("v3item").inventory
+
+local ITEM_FUNCS = ReplicatedStorage.devv.client.Objects.v3item.bin.Holdable.modules.controller.modules.itemFuncs
+
+local FAR = -1e9 -- "очень давно", чтобы любой os.clock() - timer прошёл проверку
+
+-- старая версия патча Kunai (из предыдущего скрипта) -------------------------
+local oldKunai = getgenv().__kunaiNoCd
+getgenv().__kunaiNoCd = nil
+if getgenv().__clkConn then
+	getgenv().__clkConn:Disconnect()
+	getgenv().__clkConn = nil
+end
+
+-- состояние -----------------------------------------------------------------
+local STATE = getgenv().__noCooldowns
+if type(STATE) == "table" and STATE.active then
+	print("[nocd] уже активно")
+	return
+end
+
+STATE = {
+	active = true,
+	timers = {}, -- { fn = function, idx = { 1, 4, ... } }
+	fields = 0,
+	dashes = 0,
+}
+getgenv().__noCooldowns = STATE
+
+-- собрать индексы числовых апвэлью (в этих модулях это только таймеры) ------
+local function collect(fn)
+	if type(fn) ~= "function" then
+		return
+	end
+	local idx = {}
+	for i, v in ipairs(debug.getupvalues(fn)) do
+		if type(v) == "number" then
+			idx[#idx + 1] = i
+		end
+	end
+	if #idx > 0 then
+		STATE.timers[#STATE.timers + 1] = { fn = fn, idx = idx }
+	end
+end
+
+local function resetTimers()
+	for _, t in ipairs(STATE.timers) do
+		for _, i in ipairs(t.idx) do
+			debug.setupvalue(t.fn, i, FAR)
+		end
+	end
+end
+STATE.reset = resetTimers
+
+local function patchModule(name, field)
+	local ok, mod = pcall(require, ITEM_FUNCS[name])
+	if not ok or type(mod) ~= "table" or type(mod[field]) ~= "function" then
+		return false
+	end
+	collect(mod[field])
+	return true
+end
+
+-- 1) Kunai: родной onInput + свои таймеры ------------------------------------
+local okKunai, Kunai = pcall(require, ITEM_FUNCS.Kunai)
+if okKunai and type(Kunai) == "table" and type(Kunai.onInput) == "function" then
+	local orig = (type(oldKunai) == "table" and type(oldKunai.orig) == "function") and oldKunai.orig or Kunai.onInput
+	collect(orig)
+	STATE.kunaiOrig = orig
+	Kunai.onInput = function(self, ...)
+		if STATE.active then
+			resetTimers()
+			STATE.dashes += 1
+		end
+		return orig(self, ...)
+	end
+end
+
+-- 2) остальные предметы с os.clock-таймерами --------------------------------
+patchModule("Keycard", "onInput")
+patchModule("Handcuffs", "onInput")
+patchModule("Candy Bucket", "onEquipped") -- только тост, но пусть тоже не кулдаунится
+
+-- 3) поля предметов: рукопашные и оружейные дебаунсы -------------------------
+local function zeroItemFields()
+	local n = 0
+	for _, it in pairs(inv.items) do
+		if type(it.debounce) == "number" then
+			it.debounce = 0
+			n += 1
+		end
+		if type(it.fireDebounce) == "number" then
+			it.fireDebounce = 0
+			n += 1
+		end
+		if type(it.burstShotDebounce) == "number" then
+			it.burstShotDebounce = 0
+			n += 1
+		end
+		if type(it.dropCooldown) == "number" then
+			it.dropCooldown = 0
+			n += 1
+		end
+	end
+	return n
+end
+STATE.zeroFields = zeroItemFields
+STATE.fields = zeroItemFields()
+
+-- 4) постоянный сброс таймеров ----------------------------------------------
+STATE.conn = RunService.Heartbeat:Connect(function()
+	if not STATE.active then
+		return
+	end
+	resetTimers()
+	STATE.fields = zeroItemFields()
+end)
+
+-- 5) выключение --------------------------------------------------------------
+STATE.stop = function()
+	STATE.active = false
+	if STATE.conn then
+		STATE.conn:Disconnect()
+		STATE.conn = nil
+	end
+	if okKunai and type(Kunai) == "table" and STATE.kunaiOrig then
+		Kunai.onInput = STATE.kunaiOrig
+	end
+	print("[nocd] выключено")
+end
+
+-- отчёт ----------------------------------------------------------------------
+local names = {}
+if #STATE.timers > 0 then
+	for _, t in ipairs(STATE.timers) do
+		names[#names + 1] = tostring(#t.idx) .. " таймер(а)"
+	end
+end
+print(string.format(
+	"[nocd] включено: Kunai/Keycard/Handcuffs/Candy Bucket, таймеров=%d, полей предметов=%d",
+	#STATE.timers, STATE.fields
+))
+print("[nocd] рукопашка: debounce=0, оружие: fireDebounce=0, burstShotDebounce=0")
+print("[nocd] серверные кд (ammo, reload, drop) остаются — их клиент не отменяет")
+
     end
 end)
