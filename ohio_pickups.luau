@@ -1,0 +1,3115 @@
+-- Ohio. | МОНЛИТ: названия пикапов + телепорт + избранное + АвтоФарм
+-- (банк / ювелирка / сейфы / избранное / система здоровья) + модуль покупок.
+-- Настоящее имя пикапа берётся из атрибута itemName.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local LP = Players.LocalPlayer
+
+if not workspace:FindFirstChild("Game") then
+    warn("[ohio] нет workspace.Game — это не та игра?")
+    return
+end
+
+---------------------------------------------------------------------------
+-- мгновенные ProximityPrompt + радиус 20 через стены — один раз на инжект
+-- HoldDuration = 0, MaxActivationDistance >= 20, RequiresLineOfSight = false:
+-- промпт можно нажать с 20 студов, не целясь в него и сквозь стены.
+---------------------------------------------------------------------------
+
+do
+    local genv0 = getgenv()
+    local P = genv0.__OhioInstantPrompts
+    if type(P) ~= "table" then
+        P = {
+            active = true,
+            originals = setmetatable({}, { __mode = "k" }),
+            origRange = setmetatable({}, { __mode = "k" }),
+            origLos = setmetatable({}, { __mode = "k" }),
+            conns = {},
+        }
+        genv0.__OhioInstantPrompts = P
+
+        local function updatePrompt(prompt)
+            if P.active then
+                if P.originals[prompt] == nil then
+                    P.originals[prompt] = prompt.HoldDuration
+                end
+                prompt.HoldDuration = 0
+                if P.origRange[prompt] == nil then
+                    P.origRange[prompt] = prompt.MaxActivationDistance
+                end
+                if prompt.MaxActivationDistance < 20 then
+                    prompt.MaxActivationDistance = 20
+                end
+                if P.origLos[prompt] == nil then
+                    P.origLos[prompt] = prompt.RequiresLineOfSight
+                end
+                prompt.RequiresLineOfSight = false
+            elseif P.originals[prompt] ~= nil then
+                prompt.HoldDuration = P.originals[prompt]
+                P.originals[prompt] = nil
+                if P.origRange[prompt] ~= nil then
+                    prompt.MaxActivationDistance = P.origRange[prompt]
+                    P.origRange[prompt] = nil
+                end
+                if P.origLos[prompt] ~= nil then
+                    prompt.RequiresLineOfSight = P.origLos[prompt]
+                    P.origLos[prompt] = nil
+                end
+            end
+        end
+
+        P.update = updatePrompt
+        P.applyAll = function()
+            for _, v in ipairs(workspace:GetDescendants()) do
+                if v:IsA("ProximityPrompt") then
+                    pcall(updatePrompt, v)
+                end
+            end
+            print("[ohio] Instant Prompts + 20 studs через стены: ON")
+        end
+
+        table.insert(P.conns, workspace.DescendantAdded:Connect(function(v)
+            if v:IsA("ProximityPrompt") and P.active then
+                task.defer(pcall, updatePrompt, v)
+            end
+        end))
+
+        -- первичный скан в фоне, чтобы не задерживать загрузку меню
+        task.spawn(P.applyAll)
+    else
+        -- повторный инжект в том же клиенте: применяем новые настройки ко всем промптам
+        P.active = true
+        if P.update then
+            task.spawn(P.applyAll)
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- избранное
+---------------------------------------------------------------------------
+
+local FAVORITES = {
+    "Money Printer",
+    "Rollie",
+    "Diamond",
+    "Void Gem",
+    "Dark Matter Gem",
+    "Mustang Key",
+    "Cruiser Key",
+    "Helicopter Key",
+    "Large Present",
+    "Diamond Glock",
+    "Military Armory Keycard",
+    "Treasure Map",
+    "Airdrop Marker",
+    "Golden Rose",
+    "Black Rose",
+    "Heart Balloon",
+    "Clover Balloon",
+    "Ghost Balloon",
+    "Blue Candy Cane",
+    "Spectral Scythe",
+    "Golden Cup",
+    "Golden Crown",
+}
+
+local function norm(s)
+    return string.lower(tostring(s))
+end
+
+-- конфиг серверхопа (ставится сниппетом «Скопировать настройки» ДО вызова загрузчика)
+local SERVERHOP_CFG = getgenv().__OhioFarmConfig
+if type(SERVERHOP_CFG) ~= "table" then
+    SERVERHOP_CFG = nil
+end
+local HEADLESS = SERVERHOP_CFG ~= nil and SERVERHOP_CFG.headless == true
+local SRV_ACTIVE = SERVERHOP_CFG ~= nil and SERVERHOP_CFG.mode == "serverhop"
+local srvItemSet
+if SRV_ACTIVE and type(SERVERHOP_CFG.items) == "table" then
+    srvItemSet = {}
+    for _, n in ipairs(SERVERHOP_CFG.items) do
+        srvItemSet[norm(tostring(n))] = tostring(n)
+    end
+end
+
+local favSet = {}
+for _, name in ipairs(FAVORITES) do
+    favSet[norm(name)] = name
+end
+
+local function isFavorite(name)
+    if SRV_ACTIVE and srvItemSet then
+        return srvItemSet[norm(name)] ~= nil
+    end
+    return favSet[norm(name)] ~= nil
+end
+
+-- Component Box при открытии даёт случайный компонент; наземный промпт у него — «Weapon Parts».
+-- Поэтому ящик считаем избранным, если включён сам Component Box, любой его компонент
+-- или текст промпта подбора.
+local COMPONENT_BOX_CONTENTS = { "Electronics", "Weapon Parts", "Materials", "Scrap", "Explosives" }
+
+local function isFavoriteEntry(model, name)
+    if isFavorite(name) then
+        return true
+    end
+    if norm(name) == "component box" then
+        for _, content in ipairs(COMPONENT_BOX_CONTENTS) do
+            if isFavorite(content) then
+                return true
+            end
+        end
+    end
+    if model then
+        local pr = model:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if pr and pr.ObjectText ~= "" and isFavorite(pr.ObjectText) then
+            return true
+        end
+    end
+    return false
+end
+
+---------------------------------------------------------------------------
+-- чистим прошлый запуск
+---------------------------------------------------------------------------
+
+local genv = getgenv()
+if genv.__OhioPickups then
+    pcall(function() genv.__OhioPickups:Destroy() end)
+    genv.__OhioPickups = nil
+end
+-- гасим прошлый экземпляр Fluent (иначе его планировщик продолжит работать)
+if type(genv.Fluent) == "table" and genv.Fluent.Destroy then
+    pcall(function() genv.Fluent:Destroy() end)
+end
+-- эпоха экземпляра: старый планировщик умирает, как только эпоха сменилась
+genv.__OhioFarmEpoch = (genv.__OhioFarmEpoch or 0) + 1
+local MY_EPOCH = genv.__OhioFarmEpoch
+local hopBootConfig = genv.__OhioServerHopConfig
+
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+
+local Window = Fluent:CreateWindow({
+    Title = "Ohio · Пикапы",
+    SubTitle = "реальные названия",
+    TabWidth = 150,
+    Size = UDim2.fromOffset(640, 500),
+    Acrylic = true,
+    Theme = "Darker",
+    MinimizeKey = Enum.KeyCode.LeftControl,
+})
+
+local Tabs = {
+    Pickups = Window:AddTab({ Title = "Пикапы", Icon = "package" }),
+    Favorites = Window:AddTab({ Title = "Избранное", Icon = "star" }),
+    AutoFarm = Window:AddTab({ Title = "АвтоФарм", Icon = "zap" }),
+    Teleports = Window:AddTab({ Title = "Телепорты", Icon = "map-pin" }),
+    ServerHop = Window:AddTab({ Title = "АвтоФарм ServerHop", Icon = "refresh-cw" }),
+    AllItems = Window:AddTab({ Title = "Все предметы", Icon = "grid" }),
+    Settings = Window:AddTab({ Title = "Настройки", Icon = "settings" }),
+}
+
+local Options = Fluent.Options
+
+---------------------------------------------------------------------------
+-- состояние
+---------------------------------------------------------------------------
+
+local cfg = {
+    world = true,       -- подписи в мире
+    cash = true,        -- денежные пачки в списке
+    sort = true,        -- сортировка по дистанции
+    maxDist = 250,      -- макс. дистанция подписей в мире (0 = без лимита)
+    filter = "",        -- поиск по названию
+
+    autoFav = false,    -- авто-сбор избранного (цикл 4)
+    autoTeleport = true,-- телепорт к предмету при авто-сборе
+    interval = 1,       -- как часто искать избранное, сек
+
+    farm = false,       -- ГЛАВНЫЙ выключатель автофарма
+    farmBank = true,    -- цикл 1: банк
+    farmGem = true,     -- цикл 2: ювелирка
+    farmSafe = true,    -- цикл 3: сейфы и сундуки
+    farmCash = true,    -- цикл 4: деньги с пола дороже minCash
+    minCash = 500,      -- минимальная сумма пачки денег для сбора
+    autoUseBoxes = false, -- автоматически юзать подобранные Component Box
+    hopFavSec = 13,     -- секунд поиска избранного в hop-цикле
+    hopMinAway = 10,    -- минимум минут отсутствия на сервере для хопа
+    hopRetry = 20,      -- пауза поиска сервера (сек)
+    hpThreshold = 50,   -- % HP, при котором уходим лечиться
+}
+
+local allRows = {}      -- [model] = { frame, nameLabel, distLabel }
+local favRows = {}      -- [model] = ...
+local labels = {}       -- [model] = BillboardGui
+local skipUntil = setmetatable({}, { __mode = "k" })
+
+local allParent = Tabs.Pickups.Container
+local favParent = Tabs.Favorites.Container
+local farmParent = Tabs.AutoFarm.Container
+
+---------------------------------------------------------------------------
+-- состояние автофарма (переживает перезагрузку скрипта)
+---------------------------------------------------------------------------
+
+local FS = getgenv().__OhioFarmState
+if type(FS) ~= "table" then
+    FS = {}
+    getgenv().__OhioFarmState = FS
+end
+
+FS.exceptions = FS.exceptions or {}                                -- [normName]=true — «нельзя подобрать»
+FS.doneSafes = FS.doneSafes or setmetatable({}, { __mode = "k" })  -- открытые сейфы
+FS.safeCd = FS.safeCd or setmetatable({}, { __mode = "k" })        -- кулдаун сейфов
+FS.skipCase = FS.skipCase or setmetatable({}, { __mode = "k" })    -- кулдаун витринных предметов
+FS.skipFavForever = FS.skipFavForever or setmetatable({}, { __mode = "k" }) -- этот экземпляр больше не подбирать
+FS.skipCash = FS.skipCash or setmetatable({}, { __mode = "k" })    -- кулдаун пачек денег
+FS.cooldown = FS.cooldown or {}                                    -- [cycleName] = until
+FS.bank = FS.bank or { phase = "cash", presses = 0, lastCash = nil }
+FS.gem = FS.gem or { phase = "door", tries = 0 }
+FS.stats = FS.stats or { grabbed = 0, safes = 0, vaults = 0, buys = 0, cash = 0 }
+
+-- включённые предметы каталога (persist): синхронизируем с favSet
+if FS.userFavs then
+    table.clear(favSet)
+    for k, v in pairs(FS.userFavs) do
+        favSet[k] = v
+    end
+else
+    FS.userFavs = {}
+    for k, v in pairs(favSet) do
+        FS.userFavs[k] = v
+    end
+end
+FS.favNext = FS.favNext or 0
+
+---------------------------------------------------------------------------
+-- ServerHop: конфиг, история серверов (persist в файл), применение
+---------------------------------------------------------------------------
+
+local hopMode = false
+local HOP_HISTORY_FILE = "ohio_serverhop_history.txt"
+local hopHistory = {}
+
+local function saveHopHistory()
+    hopHistory[game.JobId] = os.time()
+    pcall(function()
+        writefile(HOP_HISTORY_FILE, game:GetService("HttpService"):JSONEncode({ servers = hopHistory }))
+    end)
+end
+
+local function loadHopHistory()
+    local ok, txt = pcall(readfile, HOP_HISTORY_FILE)
+    if ok and type(txt) == "string" and txt ~= "" then
+        local ok2, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(txt)
+        end)
+        if ok2 and type(data) == "table" and type(data.servers) == "table" then
+            for k, v in pairs(data.servers) do
+                if type(k) == "string" then
+                    hopHistory[k] = tonumber(v)
+                end
+            end
+        end
+    end
+end
+
+loadHopHistory()
+
+local function applyHopConfig(t)
+    if type(t) ~= "table" then return false end
+    hopMode = t.enabled ~= false
+    cfg.farm = hopMode
+    if t.bank ~= nil then cfg.farmBank = t.bank == true end
+    if t.gem ~= nil then cfg.farmGem = t.gem == true end
+    if t.safes ~= nil then cfg.farmSafe = t.safes == true end
+    if t.money ~= nil then cfg.farmCash = t.money == true end
+    if t.favorites ~= nil then cfg.autoFav = t.favorites == true end
+    if t.useBoxes ~= nil then cfg.autoUseBoxes = t.useBoxes == true end
+    cfg.hopFavSec = tonumber(t.favSeconds) or cfg.hopFavSec
+    cfg.hopMinAway = tonumber(t.minAwayMinutes) or cfg.hopMinAway
+    cfg.hopRetry = tonumber(t.retrySeconds) or cfg.hopRetry
+    if type(t.items) == "table" then
+        table.clear(favSet)
+        table.clear(FS.userFavs)
+        for _, nm in ipairs(t.items) do
+            local key = norm(nm)
+            favSet[key] = nm
+            FS.userFavs[key] = nm
+        end
+    end
+    if t.headless ~= false then
+        pcall(function()
+            if not Window.Minimized then
+                Window:Minimize()
+            end
+            if Window.Root then
+                Window.Root.Visible = false
+            end
+        end)
+    end
+    saveHopHistory()
+    print("[ohio] ServerHop конфиг применён: favSec=" .. tostring(cfg.hopFavSec) .. " minAway=" .. tostring(cfg.hopMinAway))
+    return true
+end
+
+if type(hopBootConfig) == "table" then
+    applyHopConfig(hopBootConfig)
+else
+    -- конфиг мог прийти ниже лоадстринга в скопированном тексте: подождём до 10 с
+    task.spawn(function()
+        for _ = 1, 40 do
+            if hopMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
+            local c = getgenv().__OhioServerHopConfig
+            if type(c) == "table" then
+                applyHopConfig(c)
+                return
+            end
+            task.wait(0.25)
+        end
+    end)
+end
+
+---------------------------------------------------------------------------
+-- константы автофарма
+---------------------------------------------------------------------------
+
+local HEAL_POS = Vector3.new(1880.93, -45.35, -181.67)     -- точка лечения (HP <= порога) и бездействия
+local GEM_THROW_POS = Vector3.new(1710.67, 14.58, -725.85)  -- точка броска TNT в ювелирке
+local LOWHP_RADIUS = 100    -- радиус подбора избранного у точки лечения
+local THROW_DIST = 40       -- throwDist у TNT
+
+local SAFE_FOLDERS = {
+    "GoldJewelSafe",
+    "JewelSafe",
+    "LargeChest",
+    "LargeSafe",
+    "MediumSafe",
+    "SmallChest",
+    "SmallSafe",
+}
+
+local LOOT_SKIP = {
+    BankCash = true,
+    VaultDoor = true,
+    JewelryCases = true,
+    AlarmLightModel = true,
+    BankWalls = true,
+    BankAlarmTrigger = true,
+    BankAlarm = true,
+    AlarmLights = true,
+}
+
+local LOOT_ROOTS = { "BankRobbery", "GemRobbery" }
+
+local cleanup = {}
+local stopped = false
+local function onCleanup(fn)
+    table.insert(cleanup, fn)
+end
+
+local env = getfenv and getfenv(0) or nil
+local stateApi = env and env["STATE"] or nil
+if type(stateApi) == "table" and type(stateApi.onCleanup) == "function" then
+    stateApi.onCleanup(function()
+        stopped = true
+        for _, fn in ipairs(cleanup) do pcall(fn) end
+    end)
+end
+
+genv.__OhioPickups = Window
+
+---------------------------------------------------------------------------
+-- утилиты
+---------------------------------------------------------------------------
+
+local function getEntities()
+    local gameFolder = workspace:FindFirstChild("Game")
+    return gameFolder and gameFolder:FindFirstChild("Entities") or nil
+end
+
+local function pivotPos(model)
+    local ok, pos = pcall(function()
+        return model:GetPivot().Position
+    end)
+    return ok and pos or nil
+end
+
+local function playerPos()
+    local char = LP.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp then return hrp.Position end
+    local cam = workspace.CurrentCamera
+    return cam and cam.CFrame.Position or Vector3.zero
+end
+
+-- ЕДИНСТВЕННАЯ точка перемещения персонажа: и меню, и автофарм ходят через неё.
+local TP = {}
+
+function TP.go(pos, opts)
+    opts = opts or {}
+    local char = LP.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not (char and hrp) then return false end
+
+    local offset = opts.offset or 0
+    local up = opts.up ~= nil and opts.up or 2.8
+    local face = opts.face
+
+    local dest = Vector3.new(pos.X, pos.Y + up, pos.Z)
+    if offset > 0 then
+        local flat = Vector3.new(pos.X - hrp.Position.X, 0, pos.Z - hrp.Position.Z)
+        local dir = flat.Magnitude > 0.5 and flat.Unit or Vector3.new(0, 0, 1)
+        dest = Vector3.new(pos.X - dir.X * offset, pos.Y + up, pos.Z - dir.Z * offset)
+        if not face then
+            face = Vector3.new(pos.X, dest.Y, pos.Z)
+        end
+    end
+
+    local cf
+    if face then
+        cf = CFrame.lookAt(dest, Vector3.new(face.X, dest.Y, face.Z))
+    else
+        cf = CFrame.new(dest)
+    end
+
+    local ok = pcall(function()
+        char:PivotTo(cf)
+    end)
+    if ok and hrp then
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+    return ok
+end
+
+local function teleportTo(pos, offset)
+    return TP.go(pos, { offset = offset or 4.5 })
+end
+
+local function nameColor(entry)
+    if entry.favorite then
+        return Color3.fromRGB(255, 200, 80)
+    end
+    if entry.isCash then
+        return Color3.fromRGB(110, 220, 120)
+    end
+    return Color3.fromRGB(235, 235, 240)
+end
+
+---------------------------------------------------------------------------
+-- строки списков
+---------------------------------------------------------------------------
+
+local function makeRow(model)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 34)
+    row.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    row.BackgroundTransparency = 0.94
+    row.BorderSizePixel = 0
+    row.ClipsDescendants = true
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+    local tp = Instance.new("TextButton")
+    tp.Name = "Teleport"
+    tp.Size = UDim2.fromOffset(58, 22)
+    tp.Position = UDim2.fromOffset(8, 6)
+    tp.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+    tp.Text = "Teleport"
+    tp.TextSize = 11
+    tp.Font = Enum.Font.GothamMedium
+    tp.TextColor3 = Color3.new(1, 1, 1)
+    tp.AutoButtonColor = true
+    tp.BorderSizePixel = 0
+    tp.Parent = row
+    Instance.new("UICorner", tp).CornerRadius = UDim.new(0, 6)
+
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Position = UDim2.fromOffset(76, 0)
+    nameLbl.Size = UDim2.new(1, -160, 1, 0)
+    nameLbl.Font = Enum.Font.Gotham
+    nameLbl.TextSize = 13
+    nameLbl.TextColor3 = nameColor({})
+    nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLbl.Text = ""
+    nameLbl.Parent = row
+
+    local distLbl = Instance.new("TextLabel")
+    distLbl.AnchorPoint = Vector2.new(1, 0)
+    distLbl.Position = UDim2.new(1, -10, 0, 0)
+    distLbl.Size = UDim2.fromOffset(72, 34)
+    distLbl.BackgroundTransparency = 1
+    distLbl.Font = Enum.Font.Gotham
+    distLbl.TextSize = 12
+    distLbl.TextColor3 = Color3.fromRGB(150, 150, 160)
+    distLbl.TextXAlignment = Enum.TextXAlignment.Right
+    distLbl.Text = ""
+    distLbl.Parent = row
+
+    row.MouseEnter:Connect(function()
+        row.BackgroundTransparency = 0.90
+    end)
+    row.MouseLeave:Connect(function()
+        row.BackgroundTransparency = 0.94
+    end)
+
+    tp.MouseButton1Click:Connect(function()
+        local pos = pivotPos(model)
+        if pos and model.Parent then
+            teleportTo(pos)
+        end
+    end)
+
+    return row, nameLbl, distLbl
+end
+
+local function updateRows(store, container, list, visibleFn)
+    local seen = {}
+    local index = 0
+
+    for _, entry in ipairs(list) do
+        index += 1
+        seen[entry.model] = true
+
+        local r = store[entry.model]
+        if not r then
+            local frame, nameLbl, distLbl = makeRow(entry.model)
+            frame.Parent = container
+            r = { frame = frame, nameLabel = nameLbl, distLabel = distLbl }
+            store[entry.model] = r
+        end
+
+        r.frame.LayoutOrder = 1000 + index
+        r.nameLabel.Text = entry.name
+        r.nameLabel.TextColor3 = nameColor(entry)
+        r.distLabel.Text = string.format("%d studs", math.floor(entry.dist or 0))
+        r.frame.Visible = visibleFn == nil or visibleFn(entry)
+    end
+
+    for model, r in pairs(store) do
+        if not seen[model] then
+            pcall(function() r.frame:Destroy() end)
+            store[model] = nil
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- подписи в мире
+---------------------------------------------------------------------------
+
+local function makeLabel(model, entry)
+    local part = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+    if not part then return nil end
+
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "OhioPickupName"
+    gui.Size = UDim2.fromOffset(200, 40)
+    gui.StudsOffsetWorldSpace = Vector3.new(0, 2.2, 0)
+    gui.AlwaysOnTop = true
+    gui.MaxDistance = cfg.maxDist > 0 and cfg.maxDist or 100000
+    gui.Adornee = part
+    gui.Parent = part
+
+    local holder = Instance.new("Frame")
+    holder.Size = UDim2.fromScale(1, 1)
+    holder.BackgroundTransparency = 1
+    holder.Parent = gui
+
+    local title = Instance.new("TextLabel")
+    title.BackgroundTransparency = 1
+    title.Size = UDim2.new(1, 0, 0, 22)
+    title.Font = Enum.Font.GothamMedium
+    title.TextSize = 14
+    title.TextColor3 = nameColor(entry)
+    title.TextStrokeTransparency = 0.4
+    title.TextStrokeColor3 = Color3.new(0, 0, 0)
+    title.Text = ""
+    title.Parent = holder
+
+    local sub = Instance.new("TextLabel")
+    sub.BackgroundTransparency = 1
+    sub.Position = UDim2.fromOffset(0, 20)
+    sub.Size = UDim2.new(1, 0, 0, 16)
+    sub.Font = Enum.Font.Gotham
+    sub.TextSize = 11
+    sub.TextColor3 = Color3.fromRGB(200, 200, 210)
+    sub.TextStrokeTransparency = 0.5
+    sub.TextStrokeColor3 = Color3.new(0, 0, 0)
+    sub.Text = ""
+    sub.Parent = holder
+
+    labels[model] = { gui = gui, title = title, sub = sub }
+    return labels[model]
+end
+
+local function removeStaleLabels(seen)
+    for model, entry in pairs(labels) do
+        if not seen[model] or not entry.gui.Parent then
+            pcall(function() entry.gui:Destroy() end)
+            labels[model] = nil
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- сбор пикапов
+---------------------------------------------------------------------------
+
+local function collect()
+    local list = {}
+    local entities = getEntities()
+    if not entities then return list end
+
+    -- Обходим все папки Entities, а не только ItemPickup:
+    -- некоторые предметы (сейфы, аирдропы и т.п.) спавнятся в других папках.
+    for _, folder in ipairs(entities:GetChildren()) do
+        for _, model in ipairs(folder:GetChildren()) do
+            local real = model:GetAttribute("itemName")
+            if real ~= nil then
+                local pos = pivotPos(model)
+                if pos then
+                    local name = tostring(real)
+                    table.insert(list, {
+                        model = model,
+                        name = name,
+                        pos = pos,
+                        isCash = false,
+                        favorite = isFavoriteEntry(model, name),
+                    })
+                end
+            elseif cfg.cash then
+                local value = model:FindFirstChild("Cash")
+                if value and value:IsA("IntValue") then
+                    local pos = pivotPos(model)
+                    if pos then
+                        table.insert(list, {
+                            model = model,
+                            name = "Cash ($" .. tostring(value.Value) .. ")",
+                            pos = pos,
+                            isCash = true,
+                            favorite = false,
+                        })
+                    end
+                end
+            end
+        end
+    end
+
+    return list
+end
+
+local function favoritesOnGround()
+    local list = {}
+    for _, entry in ipairs(collect()) do
+        if entry.favorite and not FS.skipFavForever[entry.model] then
+            table.insert(list, entry)
+        end
+    end
+    local pp = playerPos()
+    for _, entry in ipairs(list) do
+        entry.dist = (entry.pos - pp).Magnitude
+    end
+    table.sort(list, function(a, b) return a.dist < b.dist end)
+    return list
+end
+
+---------------------------------------------------------------------------
+-- заголовки и пустое состояние
+---------------------------------------------------------------------------
+
+local function makeHeader(order, text)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 26)
+    frame.BackgroundTransparency = 1
+    frame.LayoutOrder = order
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.fromScale(1, 1)
+    label.Font = Enum.Font.GothamMedium
+    label.TextSize = 13
+    label.TextColor3 = Color3.fromRGB(225, 225, 235)
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Text = text
+    label.Parent = frame
+
+    return frame, label
+end
+
+local allHeader, allHeaderText = makeHeader(900, "Найдено: 0")
+allHeader.Parent = allParent
+
+local favHeader, favHeaderText = makeHeader(900, "Избранное на земле: 0")
+favHeader.Parent = favParent
+
+local favEmpty = Instance.new("TextLabel")
+favEmpty.Size = UDim2.new(1, 0, 0, 22)
+favEmpty.BackgroundTransparency = 1
+favEmpty.LayoutOrder = 950
+favEmpty.Font = Enum.Font.Gotham
+favEmpty.TextSize = 12
+favEmpty.TextColor3 = Color3.fromRGB(150, 150, 160)
+favEmpty.TextXAlignment = Enum.TextXAlignment.Left
+favEmpty.Text = "Сейчас ничего из списка на земле нет"
+favEmpty.Visible = false
+favEmpty.Parent = favParent
+
+---------------------------------------------------------------------------
+-- обновление списков
+---------------------------------------------------------------------------
+
+local refreshing = false
+local lastAll, lastFav = -1, -1
+
+local function refresh()
+    if refreshing then return end
+    refreshing = true
+
+    local ok, err = pcall(function()
+        local list = collect()
+        local pp = playerPos()
+
+        for _, entry in ipairs(list) do
+            entry.dist = (entry.pos - pp).Magnitude
+        end
+
+        if cfg.sort then
+            table.sort(list, function(a, b) return a.dist < b.dist end)
+        end
+
+        local needle = cfg.filter ~= "" and norm(cfg.filter) or nil
+
+        updateRows(allRows, allParent, list, function(entry)
+            return needle == nil or string.find(norm(entry.name), needle, 1, true) ~= nil
+        end)
+
+        local favList = {}
+        for _, entry in ipairs(list) do
+            if entry.favorite then
+                table.insert(favList, entry)
+            end
+        end
+        if not cfg.sort then
+            table.sort(favList, function(a, b) return a.dist < b.dist end)
+        end
+        updateRows(favRows, favParent, favList, nil)
+
+        local seen = {}
+        for _, entry in ipairs(list) do
+            seen[entry.model] = true
+            if cfg.world and entry.dist <= (cfg.maxDist > 0 and cfg.maxDist or math.huge) then
+                local lbl = labels[entry.model]
+                if not lbl or not lbl.gui.Parent then
+                    lbl = makeLabel(entry.model, entry)
+                end
+                if lbl then
+                    lbl.title.Text = entry.name
+                    lbl.title.TextColor3 = nameColor(entry)
+                    lbl.sub.Text = string.format("%d studs", math.floor(entry.dist))
+                    if entry.favorite then
+                        lbl.sub.Text = "★ " .. lbl.sub.Text
+                    end
+                end
+            end
+        end
+        removeStaleLabels(seen)
+
+        if #list ~= lastAll then
+            lastAll = #list
+            allHeaderText.Text = string.format("Найдено: %d", #list)
+        end
+        if #favList ~= lastFav then
+            lastFav = #favList
+            favHeaderText.Text = string.format("Избранное на земле: %d", #favList)
+            favEmpty.Visible = #favList == 0
+        end
+    end)
+
+    refreshing = false
+    if not ok then
+        warn("[ohio] refresh: " .. tostring(err))
+    end
+end
+
+---------------------------------------------------------------------------
+-- авто-сбор избранного (цикл 4)
+---------------------------------------------------------------------------
+
+local grabBusy = false
+
+local firePrompt -- форвард: определена ниже, grabEntry вызывается раньше по коду
+
+local function grabEntry(entry, force)
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not (hum and hrp and hum.Health > 0) then return false end
+    if entry.model.Parent == nil then return true end
+
+    local okPos, pos = pcall(function()
+        return entry.model:GetPivot().Position
+    end)
+    if not okPos or not pos then return false end
+
+    if cfg.autoTeleport or force then
+        teleportTo(pos, 3.2)
+        task.wait(0.25)
+        char = LP.Character
+        hum = char and char:FindFirstChildOfClass("Humanoid")
+        hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and hrp and hum.Health > 0) then return false end
+    end
+
+    local prompt = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if not prompt then return false end
+
+    local okDist, dist = pcall(function()
+        return (entry.model:GetPivot().Position - hrp.Position).Magnitude
+    end)
+    if not okDist or not dist then return false end
+
+    local maxDist = prompt.MaxActivationDistance
+    if maxDist <= 0 then maxDist = 8 end
+    if dist > maxDist + 0.5 then return false end
+
+    -- спамим E до 5 секунд: предмет либо подберётся, либо этот экземпляр
+    -- находится в недоступной локации — тогда больше его не трогаем вообще
+    local deadline = os.clock() + 5
+    while os.clock() < deadline do
+        if stopped then return false end
+        if entry.model.Parent == nil then return true end
+        local pr = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if pr then
+            firePrompt(pr)
+        end
+        task.wait(0.15)
+    end
+
+    if entry.model.Parent == nil then return true end
+
+    FS.skipFavForever[entry.model] = true
+    print("[ohio] не подобрался за 5 c — пропускаю этот экземпляр навсегда: " .. entry.name)
+    return false
+end
+
+local function runPass(list)
+    if grabBusy then return 0 end
+    grabBusy = true
+
+    local grabbed = 0
+    for _, entry in ipairs(list) do
+        if stopped then break end
+        if entry.model.Parent == nil then continue end
+        local ok, done = pcall(grabEntry, entry)
+        if ok and done then
+            grabbed += 1
+            if not Fluent.Unloaded then
+                Fluent:Notify({
+                    Title = "Забрал",
+                    Content = entry.name,
+                    Duration = 1.5,
+                })
+            end
+        else
+            skipUntil[entry.model] = os.clock() + 8
+        end
+        task.wait(0.5)
+    end
+
+    grabBusy = false
+    return grabbed
+end
+
+---------------------------------------------------------------------------
+-- АВТОФАРМ: общие утилиты
+---------------------------------------------------------------------------
+
+local function charHum()
+    local c = LP.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function alive()
+    local h = charHum()
+    return h ~= nil and h.Health > 0 and LP.Character:FindFirstChild("HumanoidRootPart") ~= nil
+end
+
+local function dead()
+    return not alive()
+end
+
+local function healthLow()
+    local h = charHum()
+    if not h or h.MaxHealth <= 0 then return false end
+    return h.Health <= h.MaxHealth * (cfg.hpThreshold / 100)
+end
+
+-- Ожидание с проверками остановки/смерти/низкого HP.
+local function waitFor(pred, timeout, interval, abort)
+    local deadline = os.clock() + (timeout or 5)
+    interval = interval or 0.25
+    while os.clock() < deadline do
+        if stopped then return false end
+        if abort and abort() then return false end
+        local ok, res = pcall(pred)
+        if ok and res then return true end
+        task.wait(interval)
+    end
+    return false
+end
+
+-- избранное для фарма: земля (Entities) + лут банка/ювелирки
+local function scanLootRoots(list)
+    for _, rootName in ipairs(LOOT_ROOTS) do
+        local root = workspace:FindFirstChild(rootName)
+        if root then
+            -- ограниченный обход: root -> папки -> модели (глубина 3)
+            for _, lvl1 in ipairs(root:GetChildren()) do
+                if not LOOT_SKIP[lvl1.Name] then
+                    local candidates = {}
+                    if lvl1:IsA("Model") then
+                        table.insert(candidates, lvl1)
+                    end
+                    for _, lvl2 in ipairs(lvl1:GetChildren()) do
+                        if lvl2:IsA("Model") then
+                            table.insert(candidates, lvl2)
+                        end
+                    end
+                    for _, model in ipairs(candidates) do
+                        local n = model:GetAttribute("itemName")
+                        if n and not LOOT_SKIP[model.Name] then
+                            local name = tostring(n)
+                            if isFavoriteEntry(model, name) then
+                                local pos = pivotPos(model)
+                                if pos then
+                                    table.insert(list, { model = model, name = name, pos = pos })
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function collectFavorites()
+    local list = {}
+    local entities = getEntities()
+    if entities then
+        for _, folder in ipairs(entities:GetChildren()) do
+            for _, model in ipairs(folder:GetChildren()) do
+                local n = model:GetAttribute("itemName")
+                if n then
+                    local name = tostring(n)
+                    if isFavoriteEntry(model, name) and not FS.exceptions[norm(name)] and not FS.skipFavForever[model] then
+                        local pos = pivotPos(model)
+                        if pos then
+                            table.insert(list, { model = model, name = name, pos = pos })
+                        end
+                    end
+                end
+            end
+        end
+    end
+    scanLootRoots(list)
+    return list
+end
+
+---------------------------------------------------------------------------
+-- АВТОФАРМ: инвентарь и покупки (модуль по архитектуре tnt-dyn-buyer)
+---------------------------------------------------------------------------
+
+local rs = game:GetService("ReplicatedStorage")
+local Signal = require(rs.devv.client.Helpers.remotes.Signal)
+local inv = require(rs.devv).load("v3item").inventory
+local state = require(rs.devv).load("state")
+
+local function money()
+    local ok, m = pcall(function()
+        return state.data.money
+    end)
+    return ok and m or -1
+end
+
+local function countOwned(itemName)
+    local total = 0
+    for _, it in pairs(inv.items) do
+        if it.name == itemName then
+            local ammo = 1
+            pcall(function()
+                ammo = it.ammoManager and it.ammoManager.ammo or 1
+            end)
+            total += (tonumber(ammo) or 1)
+        end
+    end
+    return total
+end
+
+local Buyer = { busy = false }
+
+-- Рецепт покупки consumable (проверен в игре):
+--   * встать строго перед витриной: позиция витрины - 5 студда (навстречу), Y + 2.8;
+--   * attemptPurchase      — купить сам предмет (false, если уже есть);
+--   * attemptPurchaseAmmo  — докупить 1 шт (false, если maxAmmo);
+--   * факт покупки = только ответ сервера (r == true), клиентский кэш врёт.
+function Buyer.ensure(itemName, want)
+    if Buyer.busy then
+        return false, "buy busy"
+    end
+    Buyer.busy = true
+
+    local ok, res = pcall(function()
+        local bought = 0
+        local fails = 0
+        if countOwned(itemName) >= want then
+            return true, "have"
+        end
+
+        local r0 = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if not r0 then return false, "no char" end
+
+        local disp
+        for _, c in ipairs(workspace.ItemsOnSale:GetChildren()) do
+            if c.Name == itemName then
+                local d = (r0.Position - c:GetPivot().Position).Magnitude
+                if not disp or d < (r0.Position - disp:GetPivot().Position).Magnitude then
+                    disp = c
+                end
+            end
+        end
+        if not disp then
+            return false, "no display"
+        end
+
+        local cost = 200
+        pcall(function()
+            local idx = rs.devv.shared.Indicies.v3items.bin
+            for _, cat in ipairs(idx:GetChildren()) do
+                local it = cat:FindFirstChild(itemName)
+                if it then
+                    local data = require(it)
+                    cost = data.ammoPurchaseCost or data.cost or 200
+                end
+            end
+        end)
+
+        -- (0,3,5) строго перед витриной
+        local dispPos = disp:GetPivot().Position
+        local flat = Vector3.new(dispPos.X - r0.Position.X, 0, dispPos.Z - r0.Position.Z)
+        local dir = flat.Magnitude > 0.5 and flat.Unit or Vector3.new(0, 0, 1)
+        TP.go(Vector3.new(dispPos.X - dir.X * 5, dispPos.Y + 2.8, dispPos.Z - dir.Z * 5), {
+            face = Vector3.new(dispPos.X, dispPos.Y + 2.8, dispPos.Z),
+        })
+        task.wait(0.4)
+
+        -- сам предмет, если ещё не куплен
+        if countOwned(itemName) == 0 then
+            local before = money()
+            local rok, r1 = pcall(function()
+                return Signal.InvokeServer("attemptPurchase", itemName, false, nil)
+            end)
+            if rok and r1 == true then
+                bought += 1
+                FS.stats.buys += 1
+                task.wait(0.5)
+            elseif before - money() >= cost then
+                -- деньги списались, а ответ странный — считаем купленным
+                bought += 1
+                FS.stats.buys += 1
+                task.wait(0.5)
+            else
+                fails += 1
+                task.wait(0.4)
+            end
+        end
+
+        -- докупка
+        local spins = 0
+        while bought < want and fails < 4 and spins < want * 3 + 4 do
+            spins += 1
+            local rok, r2, guid = pcall(function()
+                return Signal.InvokeServer("attemptPurchaseAmmo", itemName, false, nil)
+            end)
+            if rok and r2 == true then
+                bought += 1
+                fails = 0
+                FS.stats.buys += 1
+                pcall(function()
+                    local it = guid and inv.get(guid)
+                    if it and it.ammoManager then
+                        it.ammoManager:setAmmo(it.ammoManager.ammo + 1)
+                    end
+                end)
+                task.wait(0.3)
+            else
+                fails += 1
+                task.wait(0.3)
+            end
+        end
+
+        return bought > 0, string.format("bought %d/%d", bought, want)
+    end)
+
+    Buyer.busy = false
+    if not ok then
+        warn("[ohio] buyer: " .. tostring(res))
+        return false, tostring(res)
+    end
+    return res
+end
+
+---------------------------------------------------------------------------
+-- АВТОФАРМ: список исключений (тост «can't pick up any more of the X»)
+---------------------------------------------------------------------------
+
+-- ВАЖНО: Signal.LinkSignal здесь использовать НЕЛЬЗЯ — он переименовывает ремоут,
+-- а это ломает создание Instance в этом потоке (Capability Plugin). Подключаемся напрямую:
+-- ищем makeToast-remote по совпадению функции-обработчика игры.
+do
+    local toastConn
+    local okHook, errHook = pcall(function()
+        local toastFn = require(rs.devv).load("makeToast")
+        if type(toastFn) ~= "function" then return end
+        local remoteStorage = rs.devv:WaitForChild("remoteStorage", 5)
+        if not remoteStorage or not getconnections then return end
+        local found
+        for _, child in ipairs(remoteStorage:GetChildren()) do
+            if child:IsA("RemoteEvent") then
+                local conns = getconnections(child.OnClientEvent)
+                for _, c in ipairs(conns) do
+                    if c.Function == toastFn then
+                        found = child
+                        break
+                    end
+                end
+            end
+            if found then break end
+        end
+        if not found then return end
+        toastConn = found.OnClientEvent:Connect(function(text)
+            if type(text) ~= "string" then return end
+            local item = text:match("pick up any more of the%s+(.+)$")
+                or text:match("any more of the%s+(.+)$")
+            if item then
+                item = item:gsub("%s+$", "")
+                if not FS.exceptions[norm(item)] then
+                    FS.exceptions[norm(item)] = true
+                    print("[ohio] исключение: больше не подбираю «" .. item .. "»")
+                end
+            end
+        end)
+    end)
+    if not okHook then
+        warn("[ohio] хук тостов не установлен: " .. tostring(errHook))
+    end
+    if toastConn then
+        onCleanup(function()
+            pcall(function() toastConn:Disconnect() end)
+        end)
+    end
+end
+
+---------------------------------------------------------------------------
+-- АВТОФАРМ: промпты (нажатие E)
+---------------------------------------------------------------------------
+
+firePrompt = function(prompt)
+    if not prompt then return false end
+    local ok = pcall(function()
+        fireproximityprompt(prompt)
+    end)
+    if not ok then
+        pcall(function()
+            prompt:InputHoldBegin()
+            if (prompt.HoldDuration or 0) > 0 then
+                task.wait(prompt.HoldDuration)
+            end
+            prompt:InputHoldEnd()
+        end)
+    end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- АВТОФАРМ: TNT (закупка и бросок)
+---------------------------------------------------------------------------
+
+local function getTntItem()
+    for _, it in pairs(inv.items) do
+        if it.name == "TNT" then
+            local ammo = 0
+            pcall(function()
+                ammo = it.ammoManager and it.ammoManager.ammo or 0
+            end)
+            if (tonumber(ammo) or 0) > 0 then
+                return it
+            end
+        end
+    end
+    return nil
+end
+
+local function ensureTNT()
+    if countOwned("TNT") < 1 then
+        print("[ohio] закупаю динамит...")
+        Buyer.ensure("TNT", 5)
+    end
+    return getTntItem() ~= nil
+end
+
+-- Бросок TNT по математике клиента Throwable/ParabolicBeamHandler
+local function throwTNTAt(target)
+    local it = getTntItem()
+    if not it then return false end
+    local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not r then return false end
+
+    local hand = LP.Character:FindFirstChild("RightHand")
+    local origin = hand and hand.Position or (r.Position + Vector3.new(0, -1, 0))
+
+    local grav = Vector3.new(0, -workspace.Gravity, 0)
+    local delta = origin - target
+    local d = math.clamp(delta.Magnitude, 0, THROW_DIST)
+    local t = d / THROW_DIST * 0.5
+    if t <= 0.01 then return false end
+
+    local land = -(delta.Unit * d) + origin
+    local vel = (land - origin - grav * 0.5 * t * t) / t
+
+    pcall(function()
+        Signal.FireServer("equip", it.guid)
+    end)
+    pcall(function()
+        it.ammoManager:UseAmmo(1)
+    end)
+    local ok = pcall(function()
+        Signal.FireServer("throwItem", it.guid, vel, land)
+    end)
+    print(string.format("[ohio] TNT брошен (d=%.0f), money=%d", d, money()))
+    task.wait(0.3)
+    return ok
+end
+
+---------------------------------------------------------------------------
+-- АВТОФАРМ: взлом хранилища (банк / ювелирка)
+---------------------------------------------------------------------------
+
+-- Сначала промпт «Crack Vault», если недоступен — бросок TNT.
+local function crackVaultDoor(door, maxTries)
+    local tries = 0
+    maxTries = maxTries or 3
+    while tries < maxTries do
+        tries += 1
+        if stopped or dead() or healthLow() then return false end
+        if door.Parent == nil then return true end
+
+        if not ensureTNT() then
+            task.wait(2)
+            continue
+        end
+
+        local pos = pivotPos(door)
+        if not pos then return door.Parent == nil end
+
+        local prompt = door:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and prompt.Enabled then
+            TP.go(pos, { offset = 6 })
+            firePrompt(prompt)
+            if waitFor(function()
+                return door.Parent == nil
+            end, 12, 0.5, healthLow) then
+                FS.stats.vaults += 1
+                return true
+            end
+        end
+
+        -- запасной путь: бросок TNT в дверь
+        if not alive() then return false end
+        TP.go(pos, { offset = 12 })
+        throwTNTAt(pos)
+        if waitFor(function()
+            return door.Parent == nil
+        end, 10, 0.5, healthLow) then
+            FS.stats.vaults += 1
+            return true
+        end
+    end
+    return door.Parent == nil
+end
+
+---------------------------------------------------------------------------
+-- Цикл 1: Bank Robbery
+---------------------------------------------------------------------------
+
+local function bankDoor()
+    local br = workspace:FindFirstChild("BankRobbery")
+    return br and br:FindFirstChild("VaultDoor") or nil
+end
+
+local function bankCash()
+    local br = workspace:FindFirstChild("BankRobbery")
+    return br and br:FindFirstChild("BankCash") or nil
+end
+
+local function bankLootFavorites()
+    local list = {}
+    local br = workspace:FindFirstChild("BankRobbery")
+    if not br then return list end
+    for _, entry in ipairs(collectFavorites()) do
+        if entry.model:IsDescendantOf(br) then
+            table.insert(list, entry)
+        end
+    end
+    table.sort(list, function(a, b)
+        return (a.pos - playerPos()).Magnitude < (b.pos - playerPos()).Magnitude
+    end)
+    return list
+end
+
+local function bankAvailable()
+    if (FS.cooldown.bank or 0) > os.clock() then return false end
+    local br = workspace:FindFirstChild("BankRobbery")
+    if not br then return false end
+    if bankCash() then return true end
+    if bankDoor() then return true end
+    return #bankLootFavorites() > 0
+end
+
+local function bankStep()
+    local br = workspace:FindFirstChild("BankRobbery")
+    if not br then
+        FS.bank.phase = "cash"
+        return
+    end
+
+    -- ПРИОРИТЕТ: закрытое хранилище открываем ПЕРВЫМ (покупка TNT + взлом),
+    -- деньги из банка собираем только после открытия
+    local door = bankDoor()
+    if door then
+        FS.bank.phase = "vault"
+        if not ensureTNT() then
+            print("[ohio] банк: нет TNT — не могу открыть хранилище")
+            FS.cooldown.bank = os.clock() + 15
+            return
+        end
+        print("[ohio] банк: взламываю хранилище")
+        local opened = crackVaultDoor(door, 3)
+        if not opened and door.Parent ~= nil then
+            FS.cooldown.bank = os.clock() + 60
+        end
+        FS.bank.phase = "loot"
+        return
+    end
+
+    -- фаза 1: деньги
+    local cash = bankCash()
+    if cash then
+        FS.bank.phase = "cash"
+        local prompt = cash:FindFirstChild("ProximityPrompt", true)
+        local main = cash:FindFirstChild("Main") or cash
+        if prompt and prompt.Enabled then
+            local pos = pivotPos(main) or pivotPos(cash)
+            if pos and alive() then
+                TP.go(pos, { offset = 5 })
+                task.wait(0.5) -- дать персонажу осесть: сервер иначе отклоняет нажатие
+                firePrompt(prompt)
+                FS.stats.cash += 1
+                task.wait(0.65) -- клиентский кулдаун 0.5с
+            end
+        else
+            -- промпта нет / выключен — считаем безуспешные тики
+            FS.bank.presses += 1
+            if FS.bank.presses > 10 then
+                FS.cooldown.bank = os.clock() + 20
+                FS.bank.presses = 0
+            end
+        end
+        local bc = LP:GetAttribute("bankCash")
+        if bc == nil then bc = 1 end -- атрибут ещё не синхронизирован — ориентируемся на модель
+        if bc <= 0 or cash.Parent == nil then
+            FS.bank.phase = "vault"
+            FS.bank.presses = 0
+            FS.bank.lastCash = nil
+        else
+            -- есть прогресс (деньги убывают) — счётчик сбрасывается
+            if FS.bank.lastCash == nil or bc < FS.bank.lastCash then
+                FS.bank.presses = 0
+            end
+            FS.bank.lastCash = bc
+            FS.bank.presses += 1
+            if FS.bank.presses > 10 then
+                -- сервер не отдаёт деньги — пауза
+                FS.cooldown.bank = os.clock() + 30
+                FS.bank.presses = 0
+            end
+        end
+        return
+    end
+
+    -- фаза 3: избранное внутри банка
+    local loot = bankLootFavorites()
+    if #loot > 0 then
+        FS.bank.phase = "loot"
+        local entry = loot[1]
+        if grabEntry(entry, true) then
+            FS.stats.grabbed += 1
+            print("[ohio] банк: забрал " .. entry.name)
+        else
+            skipUntil[entry.model] = os.clock() + 8
+        end
+        return
+    end
+
+    FS.bank.phase = "cash"
+end
+
+---------------------------------------------------------------------------
+-- Цикл 2: Gem Robbery
+---------------------------------------------------------------------------
+
+local function gemFolder()
+    return workspace:FindFirstChild("GemRobbery")
+end
+
+local function gemCaseFavorites()
+    local out = {}
+    local g = gemFolder()
+    local jc = g and g:FindFirstChild("JewelryCases")
+    if not jc then return out end
+
+    local seen = {}
+    for _, spawnFolder in ipairs(jc:GetChildren()) do
+        for _, case in ipairs(spawnFolder:GetChildren()) do
+            for _, d in ipairs(case:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and d.ActionText == "Steal" then
+                    local holder = d.Parent
+                    local item = holder and holder.Parent
+                    if item and item:IsA("Model") and item ~= case and not seen[item] then
+                        seen[item] = true
+                        if isFavorite(item.Name) and not FS.exceptions[norm(item.Name)]
+                            and (FS.skipCase[item] or 0) <= os.clock() then
+                            table.insert(out, {
+                                model = item,
+                                prompt = d,
+                                name = item.Name,
+                                case = case,
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        local pa = pivotPos(a.model) or playerPos()
+        local pb = pivotPos(b.model) or playerPos()
+        return (pa - playerPos()).Magnitude < (pb - playerPos()).Magnitude
+    end)
+    return out
+end
+
+local function gemRubble()
+    local g = gemFolder()
+    return g and g:FindFirstChild("Rubble") or nil
+end
+
+local function gemAvailable()
+    if (FS.cooldown.gem or 0) > os.clock() then return false end
+    if not gemFolder() then return false end
+    return #gemCaseFavorites() > 0
+end
+
+local function gemStep()
+    local g = gemFolder()
+    if not g then return end
+
+    -- фаза 1: дверь ювелирки (иначе внутрь не попасть)
+    local door = g:FindFirstChild("VaultDoor")
+    if door then
+        FS.gem.phase = "door"
+        print("[ohio] ювелирка: взламываю хранилище")
+        local opened = crackVaultDoor(door, 3)
+        if not opened and door.Parent ~= nil then
+            FS.cooldown.gem = os.clock() + 60
+        end
+        return
+    end
+
+    -- фаза 2: обломки (Rubble) — TNT с точки по ТЗ
+    local rubble = gemRubble()
+    if rubble then
+        FS.gem.phase = "rubble"
+        if not alive() then return end
+        TP.go(GEM_THROW_POS, { up = 0 })
+        if not ensureTNT() then return end
+
+        local pos = pivotPos(rubble)
+        if not pos then return end
+
+        local prompt = rubble:FindFirstChildWhichIsA("ProximityPrompt", true)
+        local cleared = false
+        if prompt and prompt.Enabled then
+            TP.go(pos, { offset = 5 })
+            firePrompt(prompt)
+            cleared = waitFor(function()
+                return rubble.Parent == nil
+            end, 8, 0.5, healthLow)
+        end
+        if not cleared and rubble.Parent ~= nil then
+            TP.go(GEM_THROW_POS, { up = 0 })
+            throwTNTAt(pos)
+            cleared = waitFor(function()
+                return rubble.Parent == nil
+            end, 10, 0.5, healthLow)
+        end
+        if cleared then
+            print("[ohio] ювелирка: обломки убраны")
+        else
+            FS.cooldown.gem = os.clock() + 60
+        end
+        return
+    end
+
+    -- фаза 3: избранные предметы в витринах
+    local items = gemCaseFavorites()
+    if #items == 0 then
+        FS.gem.phase = "items"
+        return
+    end
+
+    local entry = items[1]
+    local pos = pivotPos(entry.model)
+    if not pos then
+        FS.skipCase[entry.model] = os.clock() + 30
+        return
+    end
+
+    if entry.prompt.Enabled then
+        -- доступ есть — забираем
+        if not alive() then return end
+        TP.go(pos, { offset = 3 })
+        firePrompt(entry.prompt)
+        task.wait(0.4)
+        if entry.model.Parent == nil then
+            FS.stats.grabbed += 1
+            print("[ohio] ювелирка: забрал " .. entry.name)
+            FS.gem.tries = 0
+        else
+            FS.skipCase[entry.model] = os.clock() + 30
+        end
+    else
+        -- стекло целое — обрабатываем TNT с точки по ТЗ
+        FS.gem.phase = "glass"
+        if not alive() then return end
+        if not ensureTNT() then return end
+        if FS.gem.tries >= 6 then
+            FS.cooldown.gem = os.clock() + 90
+            FS.gem.tries = 0
+            return
+        end
+        FS.gem.tries += 1
+        local glass = entry.case:FindFirstChild("Glass", true)
+        local target = glass and glass.Position or pos
+        TP.go(GEM_THROW_POS, { up = 0 })
+        throwTNTAt(target)
+        waitFor(function()
+            local gl = entry.case:FindFirstChild("Glass", true)
+            return entry.prompt.Enabled or (gl and gl.Transparency >= 0.5)
+        end, 8, 0.5, healthLow)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Цикл 3: Safe Robbery (сейфы и сундуки)
+---------------------------------------------------------------------------
+
+local function eachSafe(fn)
+    local entities = getEntities()
+    if not entities then return end
+    for _, name in ipairs(SAFE_FOLDERS) do
+        local folder = entities:FindFirstChild(name)
+        if folder then
+            for _, model in ipairs(folder:GetChildren()) do
+                local prompt = model:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if prompt then
+                    fn(model, prompt)
+                end
+            end
+        end
+    end
+end
+
+local function safeCandidates()
+    local out = {}
+    eachSafe(function(model, prompt)
+        if not FS.doneSafes[model]
+            and (FS.safeCd[model] or 0) <= os.clock()
+            and prompt.Enabled ~= false then
+            local pos = pivotPos(model)
+            if pos then
+                table.insert(out, { model = model, prompt = prompt, pos = pos })
+            end
+        end
+    end)
+    table.sort(out, function(a, b)
+        return (a.pos - playerPos()).Magnitude < (b.pos - playerPos()).Magnitude
+    end)
+    return out
+end
+
+local function safeAvailable()
+    return #safeCandidates() > 0
+end
+
+local function safeStep()
+    local candidates = safeCandidates()
+    if #candidates == 0 then return end
+
+    local entry = candidates[1]
+    if not alive() then return end
+
+    -- отмычки: покупаем одну, если ни одной нет
+    if countOwned("Lockpick") < 1 then
+        print("[ohio] нет отмычек — покупаю")
+        Buyer.ensure("Lockpick", 1)
+        if countOwned("Lockpick") < 1 then
+            FS.safeCd[entry.model] = os.clock() + 30
+            return
+        end
+    end
+
+    -- целимся в часть с промптом (пивот модели может быть далеко от двери)
+    local function promptPos(prompt)
+        local parent = prompt.Parent
+        if parent and parent:IsA("BasePart") then
+            return parent.Position
+        end
+        if parent then
+            local ok, pos = pcall(function()
+                return parent:GetPivot().Position
+            end)
+            if ok then return pos end
+        end
+        return entry.pos
+    end
+
+    local function safeDone()
+        if entry.model.Parent == nil then return true end
+        local pr = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
+        return pr == nil or pr.Enabled == false
+    end
+
+    local done = false
+    do
+        -- спамим E, пока сейф не откроется (фаза не закончена)
+        local target = promptPos(entry.prompt)
+        TP.go(target, { offset = 3, face = target })
+        task.wait(0.2)
+        local deadline = os.clock() + 15
+        while os.clock() < deadline do
+            if stopped or dead() or healthLow() then break end
+            if entry.model.Parent == nil then
+                done = true
+                break
+            end
+            local pr = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if not pr or pr.Enabled == false then
+                done = true
+                break
+            end
+            firePrompt(pr)
+            task.wait(0.15)
+        end
+        if not done and safeDone() then
+            done = true
+        end
+    end
+
+    if done then
+        FS.doneSafes[entry.model] = true
+        FS.stats.safes += 1
+        print("[ohio] сейф/сундук открыт: " .. entry.model.Name)
+    else
+        -- не удалось подтвердить — откладываем, но не блокируем навсегда
+        FS.safeCd[entry.model] = os.clock() + 120
+    end
+end
+
+---------------------------------------------------------------------------
+-- Система здоровья (абсолютный приоритет)
+---------------------------------------------------------------------------
+
+local function lowHpFavorites()
+    local out = {}
+    for _, entry in ipairs(collectFavorites()) do
+        if (entry.pos - HEAL_POS).Magnitude <= LOWHP_RADIUS then
+            table.insert(out, entry)
+        end
+    end
+    table.sort(out, function(a, b)
+        return (a.pos - HEAL_POS).Magnitude < (b.pos - HEAL_POS).Magnitude
+    end)
+    return out
+end
+
+local function healthStep()
+    if not alive() then
+        task.wait(1)
+        return
+    end
+
+    TP.go(HEAL_POS, { up = 0 })
+    task.wait(0.2)
+
+    local list = lowHpFavorites()
+    if #list > 0 then
+        local entry = list[1]
+        if (skipUntil[entry.model] or 0) <= os.clock() then
+            if grabEntry(entry, true) then
+                FS.stats.grabbed += 1
+                print("[ohio] (низкий HP) забрал " .. entry.name)
+            else
+                skipUntil[entry.model] = os.clock() + 8
+            end
+            -- возвращаемся на точку лечения
+            TP.go(HEAL_POS, { up = 0 })
+        end
+    end
+    task.wait(1)
+end
+
+---------------------------------------------------------------------------
+-- Цикл 4: деньги с пола (пачки дороже суммы из настроек)
+---------------------------------------------------------------------------
+
+local function cashAmount(model)
+    local best
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("IntValue") then
+            if not best or d.Value > best then
+                best = d.Value
+            end
+        end
+    end
+    return best
+end
+
+local function moneyCandidates()
+    local out = {}
+    local entities = getEntities()
+    local folder = entities and entities:FindFirstChild("CashBundle")
+    if not folder then return out end
+    for _, model in ipairs(folder:GetChildren()) do
+        if (FS.skipCash[model] or 0) <= os.clock() then
+            local amt = cashAmount(model)
+            if amt and amt > cfg.minCash then
+                local pos = pivotPos(model)
+                if pos then
+                    table.insert(out, { model = model, amount = amt, pos = pos })
+                end
+            end
+        end
+    end
+    -- сначала самые крупные пачки
+    table.sort(out, function(a, b) return a.amount > b.amount end)
+    return out
+end
+
+local function moneyAvailable()
+    return #moneyCandidates() > 0
+end
+
+local function moneyStep()
+    local candidates = moneyCandidates()
+    if #candidates == 0 then return end
+    local entry = candidates[1]
+    if not alive() then return end
+
+    local got = false
+    for attempt = 1, 3 do
+        if stopped or dead() or healthLow() then break end
+        if entry.model.Parent == nil then
+            got = true
+            break
+        end
+        local pos = pivotPos(entry.model)
+        if not pos then break end
+
+        -- телепорт прямо на пачку: подбор касанием (TouchInterest у Main)
+        TP.go(pos, { up = 0.8 })
+        task.wait(0.4)
+        -- небольшое движение по пачке, чтобы касание зарегистрировалось
+        local jiggle = {
+            Vector3.new(1.5, 0, 0),
+            Vector3.new(-1.5, 0, 1.5),
+            Vector3.new(0, 0, -1.5),
+            Vector3.new(1.5, 0, 1.5),
+        }
+        for _, off in ipairs(jiggle) do
+            if stopped or dead() or healthLow() then break end
+            if entry.model.Parent == nil then break end
+            TP.go(pos + off, { up = 0.8 })
+            task.wait(0.35)
+        end
+        if entry.model.Parent == nil then
+            got = true
+            break
+        end
+
+        -- запасной вариант: клик по ClickDetector
+        local cd = entry.model:FindFirstChildWhichIsA("ClickDetector", true)
+        if cd and getconnections then
+            for _, conn in ipairs(getconnections(cd.MouseClick)) do
+                pcall(function() conn:Fire(LP) end)
+            end
+            task.wait(0.4)
+        end
+        if entry.model.Parent == nil then
+            got = true
+            break
+        end
+    end
+
+    if got then
+        FS.stats.money = (FS.stats.money or 0) + 1
+        print(string.format("[ohio] пачка подобрана: $%d", entry.amount))
+    else
+        FS.skipCash[entry.model] = os.clock() + 30
+    end
+end
+
+---------------------------------------------------------------------------
+-- Цикл 5: избранные предметы (в планировщике)
+---------------------------------------------------------------------------
+
+local function favAvailable()
+    if grabBusy then return false end
+    if os.clock() < FS.favNext then return false end
+    for _, entry in ipairs(collectFavorites()) do
+        if (skipUntil[entry.model] or 0) <= os.clock() then
+            return true
+        end
+    end
+    return false
+end
+
+local function favStep()
+    local list = collectFavorites()
+    table.sort(list, function(a, b)
+        return (a.pos - playerPos()).Magnitude < (b.pos - playerPos()).Magnitude
+    end)
+    for _, entry in ipairs(list) do
+        if (skipUntil[entry.model] or 0) <= os.clock() then
+            if grabEntry(entry) then
+                FS.stats.grabbed += 1
+                if not Fluent.Unloaded then
+                    Fluent:Notify({
+                        Title = "Забрал",
+                        Content = entry.name,
+                        Duration = 1.5,
+                    })
+                end
+            else
+                skipUntil[entry.model] = os.clock() + 8
+            end
+            FS.favNext = os.clock() + math.max(0.1, cfg.interval)
+            return
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Авто-использование Component Box (логика игрового Consumable itemFunc)
+---------------------------------------------------------------------------
+
+local function useOneComponentBox()
+    local guid
+    for _, it in pairs(inv.items) do
+        -- наземный Component Box даёт компонентный расходник (Electronics/Weapon Parts/…):
+        -- именно consumableType="Component Box" объединяет их в «ящики»
+        if (it.name == "Component Box" or it.consumableType == "Component Box") and it.guid then
+            guid = it.guid
+            break
+        end
+    end
+    if not guid then return false end
+
+    -- экипируем в руку: без этого сервер не засчитает использование
+    pcall(function()
+        inv.setEquipped(guid)
+    end)
+    task.wait(0.6)
+
+    -- ЛКМ по центру экрана: CAS itemLMB (End) дёргает игровой itemFunc Component Box
+    pcall(function()
+        local VIM = game:GetService("VirtualInputManager")
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local x, y = vp.X / 2, vp.Y / 2
+        VIM:SendMouseButtonEvent(x, y, 0, true, game, 1)
+        task.wait(0.08)
+        VIM:SendMouseButtonEvent(x, y, 0, false, game, 1)
+    end)
+    task.wait(0.6)
+
+    -- если клик не дошёл (окно не в фокусе) — сервер уже видит экипировку, добьём прямым вызовом
+    if inv.items[guid] then
+        pcall(function()
+            Signal.FireServer("useConsumable", guid)
+        end)
+        task.wait(0.25)
+        pcall(function()
+            Signal.FireServer("removeItem", guid)
+        end)
+        pcall(function()
+            inv.remove(guid)
+        end)
+        pcall(function()
+            inv.unequipAll()
+        end)
+    end
+    print("[ohio] Component Box экипирован и использован (ЛКМ)")
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Планировщик: приоритеты здоровье -> банк -> ювелирка -> сейфы -> деньги -> боксы -> избранное
+---------------------------------------------------------------------------
+
+local CYCLES = {
+    { name = "bank", key = "farmBank", check = bankAvailable, step = bankStep },
+    { name = "gem", key = "farmGem", check = gemAvailable, step = gemStep },
+    { name = "safe", key = "farmSafe", check = safeAvailable, step = safeStep },
+    { name = "money", key = "farmCash", check = moneyAvailable, step = moneyStep },
+}
+
+---------------------------------------------------------------------------
+-- ServerHop: одноцикловый проход и прыжок на новый сервер
+---------------------------------------------------------------------------
+
+local hopBlacklist = {}
+
+local function fetchHopCandidates()
+    local out = {}
+    local cursor = ""
+    for _ = 1, 3 do
+        local url = string.format(
+            "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+            game.PlaceId,
+            cursor ~= "" and ("&cursor=" .. cursor) or ""
+        )
+        local ok, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if not ok or type(body) ~= "string" then break end
+        local ok2, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(body)
+        end)
+        if not ok2 or type(data) ~= "table" or type(data.data) ~= "table" then break end
+        for _, s in ipairs(data.data) do
+            local id = s.id
+            if type(id) == "string" and id ~= game.JobId
+                and (tonumber(s.playing) or 0) < (tonumber(s.maxPlayers) or 0) then
+                table.insert(out, id)
+            end
+        end
+        cursor = data.nextPageCursor
+        if type(cursor) ~= "string" or cursor == "" then break end
+    end
+    return out
+end
+
+local function pickHopServer()
+    local now = os.time()
+    local minAway = math.max(0, cfg.hopMinAway or 10) * 60
+    for _, id in ipairs(fetchHopCandidates()) do
+        local last = hopHistory[id]
+        local black = hopBlacklist[id] or 0
+        if os.clock() >= black and (not last or (now - last) >= minAway) then
+            return id
+        end
+    end
+    return nil
+end
+
+local function doServerHop()
+    saveHopHistory()
+    while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH do
+        local id = pickHopServer()
+        if id then
+            print("[ohio] hop -> " .. id)
+            local ok, err = pcall(function()
+                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, LP)
+            end)
+            if ok then
+                return true -- телепорт пошёл; на новом сервере скрипт стартует заново
+            end
+            warn("[ohio] hop fail: " .. tostring(err))
+            hopBlacklist[id] = os.clock() + 300 -- не пробуем тот же сервер 5 минут
+        end
+        task.wait(math.max(5, cfg.hopRetry or 20))
+    end
+    return false
+end
+
+local function hopDrainBank()
+    local guard = 0
+    while not stopped and bankAvailable() and guard < 300 do
+        guard += 1
+        if dead() then
+            task.wait(1)
+        elseif healthLow() then
+            healthStep()
+        else
+            local ok, err = pcall(bankStep)
+            if not ok then warn("[ohio] hop bank: " .. tostring(err)) end
+        end
+        task.wait(0.25)
+    end
+end
+
+local function hopDrainGem()
+    local guard = 0
+    while not stopped and gemAvailable() and guard < 300 do
+        guard += 1
+        if dead() then
+            task.wait(1)
+        elseif healthLow() then
+            healthStep()
+        else
+            local ok, err = pcall(gemStep)
+            if not ok then warn("[ohio] hop gem: " .. tostring(err)) end
+        end
+        task.wait(0.25)
+    end
+end
+
+local function hopSafesPhase()
+    -- бюджет попыток от числа сейфов на входе: новые сейфы после фазы не открываем
+    local budget = (#safeCandidates() + 2) * 3
+    local attempts = 0
+    while attempts < budget and not stopped and safeAvailable() do
+        attempts += 1
+        if dead() then
+            task.wait(1)
+        elseif healthLow() then
+            healthStep()
+        else
+            local ok, err = pcall(safeStep)
+            if not ok then warn("[ohio] hop safe: " .. tostring(err)) end
+        end
+        task.wait(0.25)
+    end
+end
+
+local function hopFavoritesPhase()
+    if not cfg.autoFav then return end
+    local target = math.max(0, cfg.hopFavSec or 13)
+    local elapsed = 0
+    while elapsed < target and not stopped and hopMode do
+        if dead() then
+            task.wait(1)
+        elseif healthLow() then
+            -- пауза таймера: лечимся, время избранного не идёт
+            healthStep()
+            task.wait(0.5)
+        elseif cfg.farmBank and bankAvailable() then
+            -- банк отрегенился: лутаем его, таймер избранного на паузе
+            hopDrainBank()
+        elseif cfg.autoUseBoxes and useOneComponentBox() then
+            task.wait(0.25)
+        else
+            local t0 = os.clock()
+            if favAvailable() then
+                local ok, err = pcall(favStep)
+                if not ok then warn("[ohio] hop fav: " .. tostring(err)) end
+            else
+                task.wait(0.5)
+            end
+            elapsed += os.clock() - t0
+        end
+    end
+end
+
+task.spawn(function()
+    while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
+        if not hopMode then
+            task.wait(0.5)
+            continue
+        end
+        saveHopHistory()
+        print("[ohio] hop-цикл: банк")
+        if cfg.farmBank then hopDrainBank() end
+        print("[ohio] hop-цикл: ювелирка")
+        if cfg.farmGem then hopDrainGem() end
+        print("[ohio] hop-цикл: сейфы")
+        if cfg.farmSafe then hopSafesPhase() end
+        print("[ohio] hop-цикл: избранное на " .. tostring(cfg.hopFavSec) .. " c")
+        hopFavoritesPhase()
+        print("[ohio] hop-цикл: прыжок на новый сервер")
+        doServerHop()
+        task.wait(2)
+    end
+end)
+
+task.spawn(function()
+    print("[ohio] автофарм готов (вкл. — вкладка «АвтоФарм»)")
+    while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
+        local did = false
+        local ok, err = pcall(function()
+            if not cfg.farm or Fluent.Unloaded then return end
+            if hopMode then return end -- в hop-режиме работает только hop-стейт-машина
+            if dead() then
+                task.wait(1)
+                return
+            end
+
+            -- 0. здоровье — абсолютный приоритет
+            if healthLow() then
+                healthStep()
+                did = true
+                return
+            end
+
+            -- 1: юзать подобранные Component Box (сразу, чтобы не голодали за сейфами)
+            if cfg.autoUseBoxes and useOneComponentBox() then
+                did = true
+                return
+            end
+
+            -- 2..5: банк -> ювелирка -> сейфы -> деньги
+            for _, cyc in ipairs(CYCLES) do
+                if cfg[cyc.key] and cyc.check() then
+                    cyc.step()
+                    did = true
+                    return
+                end
+            end
+
+            -- 6: избранное
+            if cfg.autoFav and favAvailable() then
+                favStep()
+                did = true
+                return
+            end
+
+            -- бездействие: сначала докупаем TNT до 5, потом сидим на точке лечения
+            -- (деньги / избранное / сейф / банк появятся — телепортнёмся туда,
+            --  после выполнения вернёмся сюда же следующим тиком)
+            if countOwned("TNT") < 5 and os.clock() >= (FS.tntIdleNext or 0) then
+                FS.tntIdleNext = os.clock() + 60
+                print("[ohio] бездействие: докупаю TNT до 5")
+                Buyer.ensure("TNT", 5)
+            elseif (playerPos() - HEAL_POS).Magnitude > 10 then
+                TP.go(HEAL_POS, { up = 0 })
+            end
+        end)
+
+        if not ok then
+            warn("[ohio] ошибка цикла: " .. tostring(err))
+            task.wait(1)
+        end
+
+        task.wait(did and 0.25 or 0.5)
+    end
+end)
+
+-- при остановке вернуть промптам исходные настройки
+onCleanup(function()
+    local P = getgenv().__OhioInstantPrompts
+    if P then
+        P.active = false
+        for prompt, dur in pairs(P.originals) do
+            pcall(function()
+                prompt.HoldDuration = dur
+            end)
+            P.originals[prompt] = nil
+        end
+        if P.origRange then
+            for prompt, d in pairs(P.origRange) do
+                pcall(function()
+                    prompt.MaxActivationDistance = d
+                end)
+                P.origRange[prompt] = nil
+            end
+        end
+        if P.origLos then
+            for prompt, d in pairs(P.origLos) do
+                pcall(function()
+                    prompt.RequiresLineOfSight = d
+                end)
+                P.origLos[prompt] = nil
+            end
+        end
+        for _, c in ipairs(P.conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        getgenv().__OhioInstantPrompts = nil
+    end
+end)
+
+---------------------------------------------------------------------------
+-- UI: Пикапы
+---------------------------------------------------------------------------
+
+Tabs.Pickups:AddParagraph({
+    Title = "Пикапы на земле",
+    Content = "Список обновляется сам. Слева у каждой строки — Teleport.",
+})
+
+Tabs.Pickups:AddInput("PickupFilter", {
+    Title = "Поиск",
+    Description = "Фильтр по названию",
+    Placeholder = "например: gold",
+    Default = "",
+    Finished = false,
+    Callback = function(value)
+        cfg.filter = tostring(value or "")
+    end,
+})
+
+Tabs.Pickups:AddButton({
+    Title = "Teleport к ближайшему",
+    Description = "Прыжок к самому близкому пикапу",
+    Callback = function()
+        local list = collect()
+        local pp = playerPos()
+        local best, bestDist = nil, math.huge
+        for _, entry in ipairs(list) do
+            local d = (entry.pos - pp).Magnitude
+            if d < bestDist then
+                best, bestDist = entry, d
+            end
+        end
+        if best then
+            teleportTo(best.pos)
+            Fluent:Notify({ Title = "Teleport", Content = best.name, Duration = 2 })
+        else
+            Fluent:Notify({ Title = "Teleport", Content = "Пикапов не найдено", Duration = 2 })
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- UI: Избранное
+---------------------------------------------------------------------------
+
+local favPara = Tabs.Favorites:AddParagraph({
+    Title = "Избранное",
+    Content = string.format("Следим за %d предметами — здесь только они. Интервал проверки — в «Настройках».", #FAVORITES),
+})
+
+Tabs.Favorites:AddToggle("AutoFav", {
+    Title = "Авто-сбор избранного",
+    Description = "Каждые N секунд искать и забирать (E)",
+    Default = false,
+    Callback = function(state)
+        cfg.autoFav = state
+        Fluent:Notify({
+            Title = "Авто-сбор",
+            Content = state and string.format("включён, проверка каждые %s c", tostring(cfg.interval)) or "выключен",
+            Duration = 2,
+        })
+    end,
+})
+
+Tabs.Favorites:AddToggle("AutoFavTeleport", {
+    Title = "Телепорт к предмету",
+    Description = "Выкл. — собирать только то, что рядом",
+    Default = true,
+    Callback = function(state)
+        cfg.autoTeleport = state
+    end,
+})
+
+Tabs.Favorites:AddButton({
+    Title = "Собрать сейчас",
+    Description = "Один проход по избранному на земле",
+    Callback = function()
+        task.spawn(function()
+            local list = favoritesOnGround()
+            if #list == 0 then
+                Fluent:Notify({ Title = "Избранное", Content = "На земле ничего нет", Duration = 2 })
+                return
+            end
+            runPass(list)
+        end)
+    end,
+})
+
+---------------------------------------------------------------------------
+-- UI: АвтоФарм
+---------------------------------------------------------------------------
+
+Tabs.AutoFarm:AddParagraph({
+    Title = "АвтоФарм",
+    Content = "Приоритеты: здоровье → банк → ювелирка → сейфы → деньги → избранное. Переключение циклов автоматическое, телепорты централизованы.",
+})
+
+-- живой статус (своим лейблом — обновляется каждую секунду)
+local farmStatusFrame = Instance.new("Frame")
+farmStatusFrame.Size = UDim2.new(1, 0, 0, 78)
+farmStatusFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+farmStatusFrame.BackgroundTransparency = 0.93
+farmStatusFrame.BorderSizePixel = 0
+farmStatusFrame.LayoutOrder = 880
+Instance.new("UICorner", farmStatusFrame).CornerRadius = UDim.new(0, 8)
+farmStatusFrame.Parent = farmParent
+
+local farmStatus = Instance.new("TextLabel")
+farmStatus.BackgroundTransparency = 1
+farmStatus.Size = UDim2.new(1, -16, 1, -8)
+farmStatus.Position = UDim2.fromOffset(10, 4)
+farmStatus.Font = Enum.Font.Gotham
+farmStatus.TextSize = 12
+farmStatus.TextColor3 = Color3.fromRGB(225, 225, 235)
+farmStatus.TextXAlignment = Enum.TextXAlignment.Left
+farmStatus.TextYAlignment = Enum.TextYAlignment.Top
+farmStatus.TextWrapped = true
+farmStatus.Text = "АвтоФарм: выкл"
+farmStatus.Parent = farmStatusFrame
+
+Tabs.AutoFarm:AddToggle("FarmMaster", {
+    Title = "АвтоФарм",
+    Description = "Главный выключатель (все циклы)",
+    Default = false,
+    Callback = function(state)
+        cfg.farm = state
+        if state then
+            -- при включении АвтоФарма сам включается тумблер избранного
+            cfg.autoFav = true
+            local favToggle = Options and Options.AutoFav
+            if favToggle and favToggle.SetValue then
+                pcall(function() favToggle:SetValue(true) end)
+            end
+        end
+        Fluent:Notify({
+            Title = "АвтоФарм",
+            Content = state and "включён" or "выключен",
+            Duration = 2,
+        })
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("FarmBank", {
+    Title = "Банк",
+    Description = "Деньги, хранилище (TNT), лут",
+    Default = true,
+    Callback = function(state)
+        cfg.farmBank = state
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("FarmGem", {
+    Title = "Ювелирный магазин",
+    Description = "Хранилище, обломки, стекло, витрины",
+    Default = true,
+    Callback = function(state)
+        cfg.farmGem = state
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("FarmSafe", {
+    Title = "Сейфы и сундуки",
+    Description = "Отмычки покупаются сами",
+    Default = true,
+    Callback = function(state)
+        cfg.farmSafe = state
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("FarmCash", {
+    Title = "Деньги с пола",
+    Description = "Пачки дороже суммы ниже",
+    Default = true,
+    Callback = function(state)
+        cfg.farmCash = state
+    end,
+})
+
+Tabs.AutoFarm:AddSlider("MinCash", {
+    Title = "Мин. сумма пачки",
+    Description = "Собирать пачки дороже этой суммы ($)",
+    Min = 0,
+    Max = 10000,
+    Default = 500,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.minCash = value
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("AutoUseBoxes", {
+    Title = "Юзать Component Box",
+    Description = "Сразу открывать подобранные ящики",
+    Default = false,
+    Callback = function(state)
+        cfg.autoUseBoxes = state
+    end,
+})
+
+Tabs.AutoFarm:AddSlider("FarmHP", {
+    Title = "HP для лечения",
+    Description = "Уходим лечиться при HP ниже порога",
+    Min = 10,
+    Max = 90,
+    Default = 50,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.hpThreshold = value
+    end,
+})
+
+Tabs.AutoFarm:AddButton({
+    Title = "Сбросить исключения",
+    Description = "Имена из «can't pick up any more» и недостижимые экземпляры",
+    Callback = function()
+        local n = 0
+        for _ in pairs(FS.exceptions) do
+            n += 1
+        end
+        table.clear(FS.exceptions)
+        local m = 0
+        if FS.skipFavForever then
+            for _ in pairs(FS.skipFavForever) do
+                m += 1
+            end
+            table.clear(FS.skipFavForever)
+        end
+        Fluent:Notify({ Title = "АвтоФарм", Content = string.format("Сброшено: имён %d, экземпляров %d", n, m), Duration = 2 })
+    end,
+})
+
+task.spawn(function()
+    while not stopped do
+        task.wait(1)
+        if Fluent.Unloaded then break end
+        local s = FS.stats
+        local exc = 0
+        for _ in pairs(FS.exceptions) do
+            exc += 1
+        end
+        local h = charHum()
+        farmStatus.Text = table.concat({
+            cfg.farm and "АвтоФарм: ВКЛ" or "АвтоФарм: выкл",
+            string.format(
+                "Забрано: %d | Сейфов: %d | Хранилищ: %d | Банк: %d | Покупок: %d | Пачек: %d",
+                s.grabbed, s.safes, s.vaults, s.cash, s.buys, s.money or 0
+            ),
+            string.format(
+                "Исключений: %d | HP: %s | фаза: %s",
+                exc,
+                h and string.format("%.0f/%.0f", h.Health, h.MaxHealth) or "—",
+                cfg.farm and (healthLow() and "лечение" or (FS.bank.phase or "—")) or "—"
+            ),
+        }, "\n")
+    end
+end)
+
+---------------------------------------------------------------------------
+-- UI: Телепорты
+---------------------------------------------------------------------------
+
+local function tpToInstance(inst, offset)
+    if not inst then return false end
+    local pos
+    if inst:IsA("BasePart") then
+        pos = inst.Position
+    else
+        pos = pivotPos(inst)
+    end
+    if not pos then return false end
+    TP.go(pos, { offset = offset or 6, face = pos })
+    return true
+end
+
+Tabs.Teleports:AddParagraph({
+    Title = "Телепорты",
+    Content = "Один клик — и ты у банка, ювелирки или дома (через центральный телепорт).",
+})
+
+Tabs.Teleports:AddButton({
+    Title = "Банк",
+    Description = "К хранилищу / кассе банка",
+    Callback = function()
+        local br = workspace:FindFirstChild("BankRobbery")
+        local cash = br and br:FindFirstChild("BankCash")
+        local main = cash and cash:FindFirstChild("Main")
+        local door = br and br:FindFirstChild("VaultDoor")
+        local walls = br and br:FindFirstChild("BankWalls")
+        local target = main or door or walls or br
+        if tpToInstance(target, 6) then
+            Fluent:Notify({ Title = "Телепорт", Content = "Банк", Duration = 1.5 })
+        else
+            Fluent:Notify({ Title = "Телепорт", Content = "Банк не найден", Duration = 2 })
+        end
+    end,
+})
+
+Tabs.Teleports:AddButton({
+    Title = "Ювелирный магазин",
+    Description = "К двери ювелирки",
+    Callback = function()
+        local g = workspace:FindFirstChild("GemRobbery")
+        local door = g and g:FindFirstChild("VaultDoor")
+        if door and tpToInstance(door, 10) then
+            Fluent:Notify({ Title = "Телепорт", Content = "Ювелирный магазин", Duration = 1.5 })
+        elseif TP.go(GEM_THROW_POS, { up = 0 }) then
+            Fluent:Notify({ Title = "Телепорт", Content = "Ювелирный магазин (точка внутри)", Duration = 1.5 })
+        else
+            Fluent:Notify({ Title = "Телепорт", Content = "Ювелирка не найдена", Duration = 2 })
+        end
+    end,
+})
+
+Tabs.Teleports:AddButton({
+    Title = "Свой дом",
+    Description = "К своему участку (Zone с owner = ты)",
+    Callback = function()
+        local plots = workspace:FindFirstChild("HousingPlots")
+        local myZone
+        if plots then
+            for _, zone in ipairs(plots:GetChildren()) do
+                if zone:GetAttribute("owner") == LP.UserId then
+                    myZone = zone
+                    break
+                end
+            end
+        end
+        local sign = myZone and myZone:FindFirstChild("Sign")
+        local target = sign or myZone
+        local pos
+        if target then
+            if target:IsA("BasePart") then
+                pos = target.Position
+            else
+                pos = pivotPos(target)
+                if not pos then
+                    local part = target:FindFirstChildWhichIsA("BasePart", true)
+                    pos = part and part.Position or nil
+                end
+            end
+        end
+        if pos then
+            TP.go(pos, { offset = 6, face = pos })
+            Fluent:Notify({ Title = "Телепорт", Content = "Дом (" .. (myZone and myZone.Name or "?") .. ")", Duration = 1.5 })
+        else
+            Fluent:Notify({ Title = "Телепорт", Content = "Свой участок не найден", Duration = 2 })
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- UI: АвтоФарм ServerHop
+---------------------------------------------------------------------------
+
+local hopUi = {
+    bank = cfg.farmBank,
+    gem = cfg.farmGem,
+    safes = cfg.farmSafe,
+    money = cfg.farmCash,
+    favorites = cfg.autoFav,
+}
+
+Tabs.ServerHop:AddParagraph({
+    Title = "АвтоФарм ServerHop",
+    Content = "Одноцикловый проход: банк → ювелирка → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается.",
+})
+
+Tabs.ServerHop:AddToggle("HopBank", {
+    Title = "Брать: банк",
+    Description = "Вскрытие и деньги банка",
+    Default = hopUi.bank,
+    Callback = function(state)
+        hopUi.bank = state
+        cfg.farmBank = state
+    end,
+})
+
+Tabs.ServerHop:AddToggle("HopGem", {
+    Title = "Брать: ювелирка",
+    Description = "Хранилище, обломки, витрины",
+    Default = hopUi.gem,
+    Callback = function(state)
+        hopUi.gem = state
+        cfg.farmGem = state
+    end,
+})
+
+Tabs.ServerHop:AddToggle("HopSafe", {
+    Title = "Брать: сейфы",
+    Description = "Все сейфы на входе в фазу",
+    Default = hopUi.safes,
+    Callback = function(state)
+        hopUi.safes = state
+        cfg.farmSafe = state
+    end,
+})
+
+Tabs.ServerHop:AddToggle("HopMoney", {
+    Title = "Брать: деньги с пола",
+    Description = "Пачки дороже «Мин. сумма пачки»",
+    Default = hopUi.money,
+    Callback = function(state)
+        hopUi.money = state
+        cfg.farmCash = state
+    end,
+})
+
+Tabs.ServerHop:AddToggle("HopFavorites", {
+    Title = "Брать: избранное",
+    Description = "Предметы из галочек каталога",
+    Default = hopUi.favorites,
+    Callback = function(state)
+        hopUi.favorites = state
+        cfg.autoFav = state
+    end,
+})
+
+Tabs.ServerHop:AddSlider("HopFavSec", {
+    Title = "Время избранного (сек)",
+    Description = "Активных секунд поиска перед хопом",
+    Min = 5,
+    Max = 120,
+    Default = cfg.hopFavSec,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.hopFavSec = value
+    end,
+})
+
+Tabs.ServerHop:AddSlider("HopMinAway", {
+    Title = "Мин. отсутствие на сервере",
+    Description = "Хоп только туда, где не был столько минут",
+    Min = 0,
+    Max = 60,
+    Default = cfg.hopMinAway,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.hopMinAway = value
+    end,
+})
+
+Tabs.ServerHop:AddSlider("HopRetry", {
+    Title = "Пауза поиска сервера (сек)",
+    Description = "Если подходящего сервера нет — ждать и повторять",
+    Min = 10,
+    Max = 300,
+    Default = cfg.hopRetry,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.hopRetry = value
+    end,
+})
+
+-- ЗАПОЛНИТЕ свой GitHub: raw-ссылка на ohio_pickups.luau (в репозитории)
+local HOP_LOADSTRING_URL = "https://raw.githubusercontent.com/OWNER/REPO/main/ohio_pickups.luau"
+
+local function buildHopCopyText()
+    local items = {}
+    for _, v in pairs(favSet) do
+        table.insert(items, v)
+    end
+    table.sort(items, function(a, b) return string.lower(a) < string.lower(b) end)
+    local itemStrs = {}
+    for _, nm in ipairs(items) do
+        table.insert(itemStrs, string.format("%q", nm))
+    end
+    local lines = {
+        string.format("loadstring(game:HttpGet(%q))()", HOP_LOADSTRING_URL),
+        "getgenv().__OhioServerHopConfig = {",
+        "  enabled = true, headless = true,",
+        string.format(
+            "  bank = %s, gem = %s, safes = %s, money = %s, favorites = %s, useBoxes = %s,",
+            tostring(hopUi.bank == true), tostring(hopUi.gem == true), tostring(hopUi.safes == true),
+            tostring(hopUi.money == true), tostring(hopUi.favorites == true), tostring(cfg.autoUseBoxes == true)
+        ),
+        string.format(
+            "  favSeconds = %d, minAwayMinutes = %d, retrySeconds = %d,",
+            math.floor(cfg.hopFavSec or 13), math.floor(cfg.hopMinAway or 10), math.floor(cfg.hopRetry or 20)
+        ),
+        "  items = {" .. table.concat(itemStrs, ", ") .. "},",
+        "}",
+    }
+    return table.concat(lines, "\n")
+end
+
+Tabs.ServerHop:AddButton({
+    Title = "Скопировать настройки",
+    Description = "Loadstring с GitHub + конфиг ниже — вставить на новом сервере",
+    Callback = function()
+        local text = buildHopCopyText()
+        local ok = false
+        pcall(function()
+            if type(setclipboard) == "function" then
+                setclipboard(text)
+                ok = true
+            end
+        end)
+        if not ok then
+            pcall(function()
+                writefile("ohio_hop_loader.luau", text)
+            end)
+            Fluent:Notify({ Title = "ServerHop", Content = "Буфер недоступен — конфиг в ohio_hop_loader.luau (workspace)", Duration = 3 })
+        else
+            Fluent:Notify({ Title = "ServerHop", Content = "Настройки скопированы в буфер", Duration = 2 })
+        end
+        print("[ohio] hop-конфиг (" .. #text .. " байт): " .. text:sub(1, 120) .. "…")
+    end,
+})
+
+---------------------------------------------------------------------------
+-- UI: Все предметы (каталог с чекбоксами и превью)
+---------------------------------------------------------------------------
+
+local catalogParent = Tabs.AllItems.Container
+local catalogRows = {}
+local catalogFilter = ""
+local catalogTotal = 0
+
+local function favEnabledCount()
+    local n = 0
+    for _ in pairs(favSet) do
+        n += 1
+    end
+    return n
+end
+
+local catalogHeaderFrame, catalogHeaderText = makeHeader(900, "Загрузка каталога…")
+catalogHeaderFrame.Parent = catalogParent
+
+local function refreshCatalogHeader()
+    catalogHeaderText.Text = string.format("Всего: %d • включено в избранное: %d", catalogTotal, favEnabledCount())
+    if favPara and favPara.SetContent then
+        pcall(function()
+            favPara:SetContent(string.format("Следим за %d предметами — здесь только они. Интервал проверки — в «Настройках».", favEnabledCount()))
+        end)
+    end
+end
+
+local function applyCatalogFilter()
+    for _, row in pairs(catalogRows) do
+        row.frame.Visible = catalogFilter == ""
+            or string.find(norm(row.item.name), catalogFilter, 1, true) ~= nil
+    end
+end
+
+Tabs.AllItems:AddParagraph({
+    Title = "Все предметы",
+    Content = "Полный каталог игры. Галочка = предмет в избранном (подсветка, вкладка «Избранное», подбор автофармом).",
+})
+
+Tabs.AllItems:AddInput("CatalogFilter", {
+    Title = "Поиск",
+    Description = "Фильтр по названию",
+    Placeholder = "например: glock",
+    Default = "",
+    Finished = false,
+    Callback = function(value)
+        catalogFilter = norm(tostring(value or ""))
+        applyCatalogFilter()
+    end,
+})
+
+local function makePreview(parent, displayModel)
+    local function placeholder()
+        local ph = Instance.new("TextLabel")
+        ph.BackgroundTransparency = 1
+        ph.Size = UDim2.fromOffset(30, 30)
+        ph.Position = UDim2.fromOffset(36, 4)
+        ph.Font = Enum.Font.GothamMedium
+        ph.TextSize = 14
+        ph.TextColor3 = Color3.fromRGB(120, 120, 130)
+        ph.Text = "?"
+        ph.Parent = parent
+    end
+
+    if not displayModel then
+        placeholder()
+        return
+    end
+
+    local ok = pcall(function()
+        local vp = Instance.new("ViewportFrame")
+        vp.Size = UDim2.fromOffset(30, 30)
+        vp.Position = UDim2.fromOffset(36, 4)
+        vp.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+        vp.BackgroundTransparency = 0.2
+        vp.Ambient = Color3.fromRGB(180, 180, 190)
+        vp.LightColor = Color3.fromRGB(255, 255, 255)
+        vp.LightDirection = Vector3.new(-1, -1, -1)
+        Instance.new("UICorner", vp).CornerRadius = UDim.new(0, 6)
+        vp.Parent = parent
+
+        local wm = Instance.new("WorldModel")
+        wm.Parent = vp
+
+        local clone = displayModel:Clone()
+        for _, d in ipairs(clone:GetDescendants()) do
+            if d:IsA("Script") or d:IsA("LocalScript") then
+                d:Destroy()
+            elseif d:IsA("BasePart") then
+                d.CanCollide = false
+                d.CanQuery = false
+            end
+        end
+        clone.Parent = wm
+
+        local cf, size = clone:GetBoundingBox()
+        local cam = Instance.new("Camera")
+        cam.FieldOfView = 50
+        local dist = math.max(size.Magnitude * 1.4, 4)
+        local dir = Vector3.new(1, 0.6, 1.4).Unit
+        cam.CFrame = CFrame.lookAt(cf.Position + dir * dist, cf.Position)
+        cam.Parent = vp
+        vp.CurrentCamera = cam
+    end)
+    if not ok then
+        placeholder()
+    end
+end
+
+local function makeCatalogRow(item, displayModel, order)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 38)
+    row.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    row.BackgroundTransparency = 0.94
+    row.BorderSizePixel = 0
+    row.LayoutOrder = order
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Position = UDim2.fromOffset(72, 0)
+    nameLbl.Size = UDim2.new(1, -170, 1, 0)
+    nameLbl.Font = Enum.Font.Gotham
+    nameLbl.TextSize = 13
+    nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLbl.Text = item.name
+    nameLbl.Parent = row
+
+    local catLbl = Instance.new("TextLabel")
+    catLbl.AnchorPoint = Vector2.new(1, 0)
+    catLbl.Position = UDim2.new(1, -10, 0, 0)
+    catLbl.Size = UDim2.fromOffset(96, 38)
+    catLbl.BackgroundTransparency = 1
+    catLbl.Font = Enum.Font.Gotham
+    catLbl.TextSize = 11
+    catLbl.TextColor3 = Color3.fromRGB(140, 140, 150)
+    catLbl.TextXAlignment = Enum.TextXAlignment.Right
+    catLbl.Text = item.category
+    catLbl.Parent = row
+
+    local check = Instance.new("TextButton")
+    check.Size = UDim2.fromOffset(22, 22)
+    check.Position = UDim2.fromOffset(8, 8)
+    check.Font = Enum.Font.GothamMedium
+    check.TextSize = 13
+    check.TextColor3 = Color3.new(1, 1, 1)
+    check.BorderSizePixel = 0
+    check.AutoButtonColor = true
+    check.Parent = row
+    Instance.new("UICorner", check).CornerRadius = UDim.new(0, 6)
+
+    local function paint()
+        local on = favSet[item.key] ~= nil
+        check.Text = on and "✓" or ""
+        check.BackgroundColor3 = on and Color3.fromRGB(0, 170, 80) or Color3.fromRGB(70, 70, 80)
+        nameLbl.TextColor3 = on and Color3.fromRGB(255, 200, 80) or Color3.fromRGB(190, 190, 200)
+    end
+
+    check.MouseButton1Click:Connect(function()
+        if favSet[item.key] then
+            favSet[item.key] = nil
+            FS.userFavs[item.key] = nil
+        else
+            favSet[item.key] = item.name
+            FS.userFavs[item.key] = item.name
+        end
+        paint()
+        refreshCatalogHeader()
+    end)
+
+    makePreview(row, displayModel)
+    row.Parent = catalogParent
+    catalogRows[item.key] = { frame = row, item = item }
+    paint()
+end
+
+task.spawn(function()
+    local ok, err = pcall(function()
+        local idx = rs.devv.shared.Indicies.v3items.bin
+        -- превью-модельки берём из ReplicatedStorage.Models.Items (витрины — фолбэк)
+        local dispMap = {}
+        local rsItems = rs.Models and rs.Models:FindFirstChild("Items")
+        if rsItems then
+            for _, c in ipairs(rsItems:GetChildren()) do
+                dispMap[norm(c.Name)] = c
+            end
+        end
+        local ios = workspace:FindFirstChild("ItemsOnSale")
+        if ios then
+            for _, c in ipairs(ios:GetChildren()) do
+                local key = norm(c.Name)
+                if not dispMap[key] then
+                    dispMap[key] = c
+                end
+            end
+        end
+
+        local items, seen = {}, {}
+        for _, cat in ipairs(idx:GetChildren()) do
+            for _, mod in ipairs(cat:GetChildren()) do
+                local key = norm(mod.Name)
+                if not seen[key] then
+                    seen[key] = true
+                    table.insert(items, { name = mod.Name, category = cat.Name, key = key })
+                end
+            end
+        end
+        -- избранное, которого нет в индексе предметов (скины пикапов и т.п.)
+        for key, dispName in pairs(favSet) do
+            if not seen[key] then
+                seen[key] = true
+                table.insert(items, { name = dispName, category = "Pickup", key = key })
+            end
+        end
+        table.sort(items, function(a, b) return norm(a.name) < norm(b.name) end)
+
+        catalogTotal = #items
+        for i, item in ipairs(items) do
+            if stopped then return end
+            makeCatalogRow(item, dispMap[item.key], 1000 + i)
+            if i % 15 == 0 then
+                task.wait()
+            end
+        end
+        refreshCatalogHeader()
+        applyCatalogFilter()
+        print("[ohio] каталог предметов: " .. #items)
+    end)
+    if not ok then
+        warn("[ohio] каталог: " .. tostring(err))
+    end
+end)
+
+---------------------------------------------------------------------------
+-- UI: Настройки
+---------------------------------------------------------------------------
+
+Tabs.Settings:AddToggle("ShowWorld", {
+    Title = "Названия в мире",
+    Description = "Подписи над пикапами",
+    Default = true,
+    Callback = function(state)
+        cfg.world = state
+        if not state then
+            for model, entry in pairs(labels) do
+                pcall(function() entry.gui:Destroy() end)
+                labels[model] = nil
+            end
+        end
+    end,
+})
+
+Tabs.Settings:AddToggle("ShowCash", {
+    Title = "Денежные пачки",
+    Description = "Показывать CashBundle в списке",
+    Default = true,
+    Callback = function(state)
+        cfg.cash = state
+    end,
+})
+
+Tabs.Settings:AddToggle("SortDistance", {
+    Title = "Сортировать по дистанции",
+    Description = "Ближайшие сверху",
+    Default = true,
+    Callback = function(state)
+        cfg.sort = state
+    end,
+})
+
+Tabs.Settings:AddSlider("MaxDist", {
+    Title = "Дистанция подписей",
+    Description = "0 — показывать всегда",
+    Min = 0,
+    Max = 1000,
+    Default = 250,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.maxDist = value
+        for _, entry in pairs(labels) do
+            entry.gui.MaxDistance = value > 0 and value or 100000
+        end
+    end,
+})
+
+Tabs.Settings:AddSlider("FavInterval", {
+    Title = "Интервал авто-сбора",
+    Description = "Секунд между проверками избранного",
+    Min = 0.25,
+    Max = 15,
+    Default = 1,
+    Rounding = 2,
+    Callback = function(value)
+        cfg.interval = value
+        local toggle = Options and Options.AutoFav
+        if toggle and toggle.SetDesc then
+            toggle:SetDesc(string.format("Каждые %s c искать и забирать (E)", tostring(value)))
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- цикл обновления
+---------------------------------------------------------------------------
+
+refresh()
+
+local acc = 0
+local conn
+conn = RunService.Heartbeat:Connect(function(dt)
+    if Fluent.Unloaded then
+        conn:Disconnect()
+        for model, entry in pairs(labels) do
+            pcall(function() entry.gui:Destroy() end)
+            labels[model] = nil
+        end
+        return
+    end
+
+    acc += dt
+    if acc < 0.4 then return end
+    acc = 0
+    refresh()
+end)
+
+onCleanup(function()
+    conn:Disconnect()
+    for model, entry in pairs(labels) do
+        pcall(function() entry.gui:Destroy() end)
+        labels[model] = nil
+    end
+end)
+
+onCleanup(function()
+    pcall(function() Fluent:Destroy() end)
+end)
+
+Window:SelectTab(1)
+
+Fluent:Notify({
+    Title = "Ohio · Пикапы + АвтоФарм",
+    Content = "Монолит загружен. АвтоФарм — вкладка «АвтоФарм».",
+    Duration = 5,
+})
+
