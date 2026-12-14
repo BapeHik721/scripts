@@ -1050,6 +1050,7 @@ local function waitFor(pred, timeout, interval, abort)
 end
 
 -- избранное для фарма: земля (Entities) + лут банка/ювелирки
+local ownsSameKeycard -- форвард: определена после countOwned (дубли кейкардов не собираем)
 local function scanLootRoots(list)
     for _, rootName in ipairs(LOOT_ROOTS) do
         local root = workspace:FindFirstChild(rootName)
@@ -1070,7 +1071,7 @@ local function scanLootRoots(list)
                         local n = model:GetAttribute("itemName")
                         if n and not LOOT_SKIP[model.Name] then
                             local name = tostring(n)
-                            if isFavoriteEntry(model, name) then
+                            if isFavoriteEntry(model, name) and not (ownsSameKeycard and ownsSameKeycard(name)) then
                                 local pos = pivotPos(model)
                                 if pos then
                                     table.insert(list, { model = model, name = name, pos = pos })
@@ -1093,7 +1094,7 @@ local function collectFavorites()
                 local n = model:GetAttribute("itemName")
                 if n then
                     local name = tostring(n)
-                    if isFavoriteEntry(model, name) and not FS.exceptions[norm(name)] and not FS.skipFavForever[model] then
+                    if isFavoriteEntry(model, name) and not FS.exceptions[norm(name)] and not FS.skipFavForever[model] and not (ownsSameKeycard and ownsSameKeycard(name)) then
                         local pos = pivotPos(model)
                         if pos then
                             table.insert(list, { model = model, name = name, pos = pos })
@@ -1135,6 +1136,13 @@ local function countOwned(itemName)
         end
     end
     return total
+end
+
+-- дубли именно Keycard не собираем: такой же тип уже в инвентаре
+ownsSameKeycard = function(name)
+    local n = norm(name)
+    if not n:find("keycard", 1, true) then return false end
+    return countOwned(name) > 0
 end
 
 local Buyer = { busy = false }
@@ -1987,6 +1995,54 @@ local function doServerHop()
     return false
 end
 
+-- после хопа на новом сервере: настоящее движение WASD, пока не спадёт спавн-щит (ForceField)
+local function hopWaitSpawnShield()
+    local VIM = game:GetService("VirtualInputManager")
+    local function key(code, down)
+        pcall(function()
+            VIM:SendKeyEvent(down, code, false, game)
+        end)
+    end
+    local function releaseAll()
+        key(Enum.KeyCode.W, false)
+        key(Enum.KeyCode.A, false)
+        key(Enum.KeyCode.S, false)
+        key(Enum.KeyCode.D, false)
+    end
+
+    local seq = { Enum.KeyCode.W, Enum.KeyCode.S, Enum.KeyCode.A, Enum.KeyCode.D }
+    local idx = 1
+    local deadline = os.clock() + 30
+    local announced = false
+    while os.clock() < deadline do
+        if stopped or not hopMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then
+            releaseAll()
+            return
+        end
+        local c = LP.Character
+        local humC = c and c:FindFirstChildOfClass("Humanoid")
+        if not (c and humC and humC.Health > 0) then
+            task.wait(0.5)
+            continue
+        end
+        if not c:FindFirstChildOfClass("ForceField") then
+            releaseAll()
+            return
+        end
+        if not announced then
+            announced = true
+            print("[ohio] hop: спавн-щит активен — двигаюсь на WASD до его снятия")
+        end
+        local code = seq[idx]
+        idx = idx % #seq + 1
+        key(code, true)
+        task.wait(0.6)
+        key(code, false)
+        task.wait(0.1)
+    end
+    releaseAll()
+end
+
 local function hopDrainBank()
     local guard = 0
     while not stopped and bankAvailable() and guard < 300 do
@@ -2057,8 +2113,22 @@ task.spawn(function()
             continue
         end
         saveHopHistory()
+        hopWaitSpawnShield()
         print("[ohio] hop-цикл: банк")
         if cfg.farmBank then hopDrainBank() end
+        -- сразу после 1 этапа: шаг назад на 1 стад
+        do
+            local c = LP.Character
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if r then
+                local look = r.CFrame.LookVector
+                local flat = Vector3.new(look.X, 0, look.Z)
+                if flat.Magnitude > 0.1 then
+                    flat = flat.Unit
+                    TP.go(Vector3.new(r.Position.X - flat.X, r.Position.Y, r.Position.Z - flat.Z), { up = 0 })
+                end
+            end
+        end
         print("[ohio] hop-цикл: сейфы")
         if cfg.farmSafe then hopSafesPhase() end
         print("[ohio] hop-цикл: избранное на " .. tostring(cfg.hopFavSec) .. " c")
