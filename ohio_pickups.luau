@@ -1,5 +1,5 @@
 -- Ohio. | МОНЛИТ: названия пикапов + телепорт + избранное + АвтоФарм
--- (банк / ювелирка / сейфы / избранное / система здоровья) + модуль покупок.
+-- (банк / сейфы / избранное / система здоровья) + модуль покупок.
 -- Настоящее имя пикапа берётся из атрибута itemName.
 
 local Players = game:GetService("Players")
@@ -232,9 +232,8 @@ local cfg = {
 
     farm = false,       -- ГЛАВНЫЙ выключатель автофарма
     farmBank = true,    -- цикл 1: банк
-    farmGem = true,     -- цикл 2: ювелирка
-    farmSafe = true,    -- цикл 3: сейфы и сундуки
-    farmCash = true,    -- цикл 4: деньги с пола дороже minCash
+    farmSafe = true,    -- цикл 2: сейфы и сундуки
+    farmCash = true,    -- цикл 3: деньги с пола дороже minCash
     minCash = 500,      -- минимальная сумма пачки денег для сбора
     autoUseBoxes = false, -- автоматически юзать подобранные Component Box
     hopFavSec = 13,     -- секунд поиска избранного в hop-цикле
@@ -270,7 +269,6 @@ FS.skipFavForever = FS.skipFavForever or setmetatable({}, { __mode = "k" }) -- �
 FS.skipCash = FS.skipCash or setmetatable({}, { __mode = "k" })    -- кулдаун пачек денег
 FS.cooldown = FS.cooldown or {}                                    -- [cycleName] = until
 FS.bank = FS.bank or { phase = "cash", presses = 0, lastCash = nil }
-FS.gem = FS.gem or { phase = "door", tries = 0 }
 FS.stats = FS.stats or { grabbed = 0, safes = 0, vaults = 0, buys = 0, cash = 0 }
 
 -- включённые предметы каталога (persist): синхронизируем с favSet
@@ -285,6 +283,94 @@ else
         FS.userFavs[k] = v
     end
 end
+
+---------------------------------------------------------------------------
+-- Сохранение конфига в workspace (ohio_config.json): настройки + каталог + исключения
+---------------------------------------------------------------------------
+
+local OHIO_CONFIG_FILE = "ohio_config.json"
+local lastSavedConfig = ""
+
+local function saveOhioConfig(force)
+    local data = { cfg = {} }
+    for k, v in pairs(cfg) do
+        if k ~= "farm" then -- мастер-тумблер не персистим: фарм стартует выключенным
+            data.cfg[k] = v
+        end
+    end
+    data.items = {}
+    for _, v in pairs(favSet) do
+        table.insert(data.items, v)
+    end
+    table.sort(data.items)
+    data.exceptions = {}
+    for k in pairs(FS.exceptions) do
+        table.insert(data.exceptions, k)
+    end
+    table.sort(data.exceptions)
+
+    local ok, txt = pcall(function()
+        return game:GetService("HttpService"):JSONEncode(data)
+    end)
+    if not ok or type(txt) ~= "string" then return end
+    if txt == lastSavedConfig and not force then return end
+    lastSavedConfig = txt
+    local okW = pcall(function()
+        writefile(OHIO_CONFIG_FILE, txt)
+    end)
+    if okW and force then
+        print("[ohio] конфиг сохранён в workspace (" .. OHIO_CONFIG_FILE .. ")")
+    end
+end
+
+local function loadOhioConfig()
+    local ok, txt = pcall(readfile, OHIO_CONFIG_FILE)
+    if not ok or type(txt) ~= "string" or txt == "" then return end
+    local ok2, data = pcall(function()
+        return game:GetService("HttpService"):JSONDecode(txt)
+    end)
+    if not ok2 or type(data) ~= "table" then return end
+
+    if type(data.cfg) == "table" then
+        for k, v in pairs(data.cfg) do
+            if k == "interval" then
+                cfg.interval = tonumber(v) or cfg.interval
+            elseif cfg[k] ~= nil and type(cfg[k]) == type(v) then
+                cfg[k] = v
+            end
+        end
+    end
+    if type(data.items) == "table" then
+        table.clear(favSet)
+        table.clear(FS.userFavs)
+        for _, nm in ipairs(data.items) do
+            if type(nm) == "string" then
+                local key = norm(nm)
+                favSet[key] = nm
+                FS.userFavs[key] = nm
+            end
+        end
+    end
+    if type(data.exceptions) == "table" then
+        table.clear(FS.exceptions)
+        for _, nm in ipairs(data.exceptions) do
+            if type(nm) == "string" then
+                FS.exceptions[norm(nm)] = true
+            end
+        end
+    end
+    print("[ohio] конфиг загружен из workspace")
+end
+
+loadOhioConfig()
+
+task.spawn(function()
+    while getgenv().__OhioFarmEpoch == MY_EPOCH do
+        task.wait(3)
+        saveOhioConfig(false)
+    end
+end)
+
 FS.favNext = FS.favNext or 0
 
 ---------------------------------------------------------------------------
@@ -325,7 +411,6 @@ local function applyHopConfig(t)
     hopMode = t.enabled ~= false
     cfg.farm = hopMode
     if t.bank ~= nil then cfg.farmBank = t.bank == true end
-    if t.gem ~= nil then cfg.farmGem = t.gem == true end
     if t.safes ~= nil then cfg.farmSafe = t.safes == true end
     if t.money ~= nil then cfg.farmCash = t.money == true end
     if t.favorites ~= nil then cfg.autoFav = t.favorites == true end
@@ -1471,162 +1556,6 @@ local function bankStep()
 end
 
 ---------------------------------------------------------------------------
--- Цикл 2: Gem Robbery
----------------------------------------------------------------------------
-
-local function gemFolder()
-    return workspace:FindFirstChild("GemRobbery")
-end
-
-local function gemCaseFavorites()
-    local out = {}
-    local g = gemFolder()
-    local jc = g and g:FindFirstChild("JewelryCases")
-    if not jc then return out end
-
-    local seen = {}
-    for _, spawnFolder in ipairs(jc:GetChildren()) do
-        for _, case in ipairs(spawnFolder:GetChildren()) do
-            for _, d in ipairs(case:GetDescendants()) do
-                if d:IsA("ProximityPrompt") and d.ActionText == "Steal" then
-                    local holder = d.Parent
-                    local item = holder and holder.Parent
-                    if item and item:IsA("Model") and item ~= case and not seen[item] then
-                        seen[item] = true
-                        if isFavorite(item.Name) and not FS.exceptions[norm(item.Name)]
-                            and (FS.skipCase[item] or 0) <= os.clock() then
-                            table.insert(out, {
-                                model = item,
-                                prompt = d,
-                                name = item.Name,
-                                case = case,
-                            })
-                        end
-                    end
-                end
-            end
-        end
-    end
-    table.sort(out, function(a, b)
-        local pa = pivotPos(a.model) or playerPos()
-        local pb = pivotPos(b.model) or playerPos()
-        return (pa - playerPos()).Magnitude < (pb - playerPos()).Magnitude
-    end)
-    return out
-end
-
-local function gemRubble()
-    local g = gemFolder()
-    return g and g:FindFirstChild("Rubble") or nil
-end
-
-local function gemAvailable()
-    if (FS.cooldown.gem or 0) > os.clock() then return false end
-    if not gemFolder() then return false end
-    return #gemCaseFavorites() > 0
-end
-
-local function gemStep()
-    local g = gemFolder()
-    if not g then return end
-
-    -- фаза 1: дверь ювелирки (иначе внутрь не попасть)
-    local door = g:FindFirstChild("VaultDoor")
-    if door then
-        FS.gem.phase = "door"
-        print("[ohio] ювелирка: взламываю хранилище")
-        local opened = crackVaultDoor(door, 3)
-        if not opened and door.Parent ~= nil then
-            FS.cooldown.gem = os.clock() + 60
-        end
-        return
-    end
-
-    -- фаза 2: обломки (Rubble) — TNT с точки по ТЗ
-    local rubble = gemRubble()
-    if rubble then
-        FS.gem.phase = "rubble"
-        if not alive() then return end
-        TP.go(GEM_THROW_POS, { up = 0 })
-        if not ensureTNT() then return end
-
-        local pos = pivotPos(rubble)
-        if not pos then return end
-
-        local prompt = rubble:FindFirstChildWhichIsA("ProximityPrompt", true)
-        local cleared = false
-        if prompt and prompt.Enabled then
-            TP.go(pos, { offset = 5 })
-            firePrompt(prompt)
-            cleared = waitFor(function()
-                return rubble.Parent == nil
-            end, 8, 0.5, healthLow)
-        end
-        if not cleared and rubble.Parent ~= nil then
-            TP.go(GEM_THROW_POS, { up = 0 })
-            throwTNTAt(pos)
-            cleared = waitFor(function()
-                return rubble.Parent == nil
-            end, 10, 0.5, healthLow)
-        end
-        if cleared then
-            print("[ohio] ювелирка: обломки убраны")
-        else
-            FS.cooldown.gem = os.clock() + 60
-        end
-        return
-    end
-
-    -- фаза 3: избранные предметы в витринах
-    local items = gemCaseFavorites()
-    if #items == 0 then
-        FS.gem.phase = "items"
-        return
-    end
-
-    local entry = items[1]
-    local pos = pivotPos(entry.model)
-    if not pos then
-        FS.skipCase[entry.model] = os.clock() + 30
-        return
-    end
-
-    if entry.prompt.Enabled then
-        -- доступ есть — забираем
-        if not alive() then return end
-        TP.go(pos, { offset = 3 })
-        firePrompt(entry.prompt)
-        task.wait(0.4)
-        if entry.model.Parent == nil then
-            FS.stats.grabbed += 1
-            print("[ohio] ювелирка: забрал " .. entry.name)
-            FS.gem.tries = 0
-        else
-            FS.skipCase[entry.model] = os.clock() + 30
-        end
-    else
-        -- стекло целое — обрабатываем TNT с точки по ТЗ
-        FS.gem.phase = "glass"
-        if not alive() then return end
-        if not ensureTNT() then return end
-        if FS.gem.tries >= 6 then
-            FS.cooldown.gem = os.clock() + 90
-            FS.gem.tries = 0
-            return
-        end
-        FS.gem.tries += 1
-        local glass = entry.case:FindFirstChild("Glass", true)
-        local target = glass and glass.Position or pos
-        TP.go(GEM_THROW_POS, { up = 0 })
-        throwTNTAt(target)
-        waitFor(function()
-            local gl = entry.case:FindFirstChild("Glass", true)
-            return entry.prompt.Enabled or (gl and gl.Transparency >= 0.5)
-        end, 8, 0.5, healthLow)
-    end
-end
-
----------------------------------------------------------------------------
 -- Цикл 3: Safe Robbery (сейфы и сундуки)
 ---------------------------------------------------------------------------
 
@@ -1980,12 +1909,11 @@ local function useOneComponentBox()
 end
 
 ---------------------------------------------------------------------------
--- Планировщик: приоритеты здоровье -> банк -> ювелирка -> сейфы -> деньги -> боксы -> избранное
+-- Планировщик: приоритеты здоровье -> банк -> сейфы -> деньги -> боксы -> избранное
 ---------------------------------------------------------------------------
 
 local CYCLES = {
     { name = "bank", key = "farmBank", check = bankAvailable, step = bankStep },
-    { name = "gem", key = "farmGem", check = gemAvailable, step = gemStep },
     { name = "safe", key = "farmSafe", check = safeAvailable, step = safeStep },
     { name = "money", key = "farmCash", check = moneyAvailable, step = moneyStep },
 }
@@ -2075,22 +2003,6 @@ local function hopDrainBank()
     end
 end
 
-local function hopDrainGem()
-    local guard = 0
-    while not stopped and gemAvailable() and guard < 300 do
-        guard += 1
-        if dead() then
-            task.wait(1)
-        elseif healthLow() then
-            healthStep()
-        else
-            local ok, err = pcall(gemStep)
-            if not ok then warn("[ohio] hop gem: " .. tostring(err)) end
-        end
-        task.wait(0.25)
-    end
-end
-
 local function hopSafesPhase()
     -- бюджет попыток от числа сейфов на входе: новые сейфы после фазы не открываем
     local budget = (#safeCandidates() + 2) * 3
@@ -2147,8 +2059,6 @@ task.spawn(function()
         saveHopHistory()
         print("[ohio] hop-цикл: банк")
         if cfg.farmBank then hopDrainBank() end
-        print("[ohio] hop-цикл: ювелирка")
-        if cfg.farmGem then hopDrainGem() end
         print("[ohio] hop-цикл: сейфы")
         if cfg.farmSafe then hopSafesPhase() end
         print("[ohio] hop-цикл: избранное на " .. tostring(cfg.hopFavSec) .. " c")
@@ -2184,7 +2094,7 @@ task.spawn(function()
                 return
             end
 
-            -- 2..5: банк -> ювелирка -> сейфы -> деньги
+            -- 2..4: банк -> сейфы -> деньги
             for _, cyc in ipairs(CYCLES) do
                 if cfg[cyc.key] and cyc.check() then
                     cyc.step()
@@ -2254,6 +2164,13 @@ onCleanup(function()
         getgenv().__OhioInstantPrompts = nil
     end
 end)
+
+-- снапшот после загрузки конфига/лоадера, но до создания UI (тумблеры при создании
+-- вызывают колбэки с дефолтами и перезаписывают cfg)
+local cfgSnapshot = {}
+for k, v in pairs(cfg) do
+    cfgSnapshot[k] = v
+end
 
 ---------------------------------------------------------------------------
 -- UI: Пикапы
@@ -2350,7 +2267,7 @@ Tabs.Favorites:AddButton({
 
 Tabs.AutoFarm:AddParagraph({
     Title = "АвтоФарм",
-    Content = "Приоритеты: здоровье → банк → ювелирка → сейфы → деньги → избранное. Переключение циклов автоматическое, телепорты централизованы.",
+    Content = "Приоритеты: здоровье → банк → сейфы → деньги → избранное. Переключение циклов автоматическое, телепорты централизованы.",
 })
 
 -- живой статус (своим лейблом — обновляется каждую секунду)
@@ -2404,15 +2321,6 @@ Tabs.AutoFarm:AddToggle("FarmBank", {
     Default = true,
     Callback = function(state)
         cfg.farmBank = state
-    end,
-})
-
-Tabs.AutoFarm:AddToggle("FarmGem", {
-    Title = "Ювелирный магазин",
-    Description = "Хранилище, обломки, стекло, витрины",
-    Default = true,
-    Callback = function(state)
-        cfg.farmGem = state
     end,
 })
 
@@ -2612,7 +2520,6 @@ Tabs.Teleports:AddButton({
 
 local hopUi = {
     bank = cfg.farmBank,
-    gem = cfg.farmGem,
     safes = cfg.farmSafe,
     money = cfg.farmCash,
     favorites = cfg.autoFav,
@@ -2620,7 +2527,7 @@ local hopUi = {
 
 Tabs.ServerHop:AddParagraph({
     Title = "АвтоФарм ServerHop",
-    Content = "Одноцикловый проход: банк → ювелирка → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается.",
+    Content = "Одноцикловый проход: банк → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается.",
 })
 
 Tabs.ServerHop:AddToggle("HopBank", {
@@ -2630,16 +2537,6 @@ Tabs.ServerHop:AddToggle("HopBank", {
     Callback = function(state)
         hopUi.bank = state
         cfg.farmBank = state
-    end,
-})
-
-Tabs.ServerHop:AddToggle("HopGem", {
-    Title = "Брать: ювелирка",
-    Description = "Хранилище, обломки, витрины",
-    Default = hopUi.gem,
-    Callback = function(state)
-        hopUi.gem = state
-        cfg.farmGem = state
     end,
 })
 
@@ -2710,7 +2607,7 @@ Tabs.ServerHop:AddSlider("HopRetry", {
 })
 
 -- ЗАПОЛНИТЕ свой GitHub: raw-ссылка на ohio_pickups.luau (в репозитории)
-local HOP_LOADSTRING_URL = "https://raw.githubusercontent.com/OWNER/REPO/main/ohio_pickups.luau"
+local HOP_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/ohio_pickups.luau"
 
 local function buildHopCopyText()
     local items = {}
@@ -2727,8 +2624,8 @@ local function buildHopCopyText()
         "getgenv().__OhioServerHopConfig = {",
         "  enabled = true, headless = true,",
         string.format(
-            "  bank = %s, gem = %s, safes = %s, money = %s, favorites = %s, useBoxes = %s,",
-            tostring(hopUi.bank == true), tostring(hopUi.gem == true), tostring(hopUi.safes == true),
+            "  bank = %s, safes = %s, money = %s, favorites = %s, useBoxes = %s,",
+            tostring(hopUi.bank == true), tostring(hopUi.safes == true),
             tostring(hopUi.money == true), tostring(hopUi.favorites == true), tostring(cfg.autoUseBoxes == true)
         ),
         string.format(
@@ -3068,6 +2965,38 @@ Tabs.Settings:AddSlider("FavInterval", {
         end
     end,
 })
+
+---------------------------------------------------------------------------
+-- Синхронизация UI со значениями из конфига (если загружен)
+---------------------------------------------------------------------------
+
+do
+    local src = cfgSnapshot or cfg
+    local function syncOpt(key, val)
+        local o = Options and Options[key]
+        if o and o.SetValue then
+            pcall(function() o:SetValue(val) end)
+        end
+    end
+    syncOpt("ShowWorld", src.world)
+    syncOpt("ShowCash", src.cash)
+    syncOpt("SortDistance", src.sort)
+    syncOpt("AutoFavTeleport", src.autoTeleport)
+    syncOpt("FarmBank", src.farmBank)
+    syncOpt("FarmSafe", src.farmSafe)
+    syncOpt("FarmCash", src.farmCash)
+    syncOpt("AutoUseBoxes", src.autoUseBoxes)
+    syncOpt("HopBank", src.farmBank)
+    syncOpt("HopSafe", src.farmSafe)
+    syncOpt("HopMoney", src.farmCash)
+    syncOpt("MaxDist", src.maxDist)
+    syncOpt("FavInterval", src.interval)
+    syncOpt("MinCash", src.minCash)
+    syncOpt("FarmHP", src.hpThreshold)
+    syncOpt("HopFavSec", src.hopFavSec)
+    syncOpt("HopMinAway", src.hopMinAway)
+    syncOpt("HopRetry", src.hopRetry)
+end
 
 ---------------------------------------------------------------------------
 -- цикл обновления
