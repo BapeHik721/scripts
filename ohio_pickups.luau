@@ -191,7 +191,330 @@ genv.__OhioFarmEpoch = (genv.__OhioFarmEpoch or 0) + 1
 local MY_EPOCH = genv.__OhioFarmEpoch
 local hopBootConfig = genv.__OhioServerHopConfig
 
-local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+-- UI-слой: Rayfield Gen2 (обычный режим) / стаб (ServerHop headless — UI не грузится вообще)
+local UI_HEADLESS_BOOT = false
+do
+    local bootCfg = genv.__OhioServerHopConfig
+    if type(bootCfg) == "table" and bootCfg.enabled ~= false and bootCfg.headless ~= false then
+        UI_HEADLESS_BOOT = true
+    end
+    local srvCfg
+    pcall(function() srvCfg = SERVERHOP_CFG end)
+    if type(srvCfg) == "table" and srvCfg.headless == true then
+        UI_HEADLESS_BOOT = true
+    end
+end
+
+local function makeListContainer()
+    local sf = Instance.new("ScrollingFrame")
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 6
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+    sf.ScrollingDirection = Enum.ScrollingDirection.Y
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 6)
+    layout.Parent = sf
+    return sf
+end
+
+local function makeStubFluent()
+    local F = { Unloaded = false, Options = {} }
+
+    local function stubElement(id, default, cb)
+        local el = { Value = default }
+        function el:SetValue(v)
+            self.Value = v
+            if cb then pcall(cb, v) end
+        end
+        function el:SetDesc() end
+        function el:OnChanged(fn) self._changed = fn end
+        if id then F.Options[id] = el end
+        return el
+    end
+
+    local function makeStubTab()
+        local tab = {}
+        tab.Container = makeListContainer()
+        function tab:AddParagraph()
+            return { SetContent = function() end, SetTitle = function() end }
+        end
+        function tab:AddToggle(id, props) return stubElement(id, props.Default, props.Callback) end
+        function tab:AddSlider(id, props) return stubElement(id, tonumber(props.Default) or 0, props.Callback) end
+        function tab:AddInput(id, props) return stubElement(id, props.Default or "", props.Callback) end
+        function tab:AddButton() return {} end
+        function tab:AddKeybind(id, props) return stubElement(id, props.Default, props.ChangedCallback) end
+        function tab:AddDropdown(id, props) return stubElement(id, props.Default, props.Callback) end
+        return tab
+    end
+
+    function F:Notify() end
+    function F:Destroy() self.Unloaded = true end
+    function F:CreateWindow()
+        local W = { Minimized = false, TabHolder = Instance.new("Frame"), _tabs = {} }
+        function W:AddTab(props)
+            local t = makeStubTab()
+            table.insert(self._tabs, t)
+            return t
+        end
+        function W:CreateSection() end
+        function W:SelectTab() end
+        function W:Minimize() self.Minimized = not self.Minimized end
+        function W:Destroy() end
+        return W
+    end
+    return F
+end
+
+local function makeRayfieldTab(FluentRef, rayTab, title)
+    local tab = { _ray = rayTab }
+    tab.Container = makeListContainer()
+
+    local LIST_TITLES = { ["Пикапы"] = true, ["Избранное"] = true, ["АвтоФарм"] = true, ["Все предметы"] = true }
+    if LIST_TITLES[title] and rayTab and rayTab.CreateCustom then
+        task.defer(function()
+            pcall(function()
+                rayTab:CreateCustom({
+                    name = title, value = 0, flag = "Custom_" .. title, height = 380,
+                    render = function(frame)
+                        tab.Container.Size = UDim2.fromScale(1, 1)
+                        tab.Container.Parent = frame
+                    end,
+                })
+            end)
+        end)
+    end
+
+    function tab:AddParagraph(props)
+        local titleLbl, contentLbl
+        local handle = {}
+        function handle:SetContent(t) if contentLbl then contentLbl.Text = tostring(t) end end
+        function handle:SetTitle(t) if titleLbl then titleLbl.Text = tostring(t) end end
+        pcall(function()
+            rayTab:CreateCustom({
+                name = props.Title or "Paragraph", value = 0, flag = "Para_" .. tostring(props.Title), height = 58,
+                render = function(frame)
+                    local tl = Instance.new("TextLabel")
+                    tl.Size = UDim2.new(1, -16, 0, 18)
+                    tl.Position = UDim2.new(0, 8, 0, 4)
+                    tl.BackgroundTransparency = 1
+                    tl.TextXAlignment = Enum.TextXAlignment.Left
+                    tl.Font = Enum.Font.GothamBold
+                    tl.TextSize = 14
+                    tl.TextColor3 = Color3.fromRGB(235, 235, 240)
+                    tl.Text = props.Title or ""
+                    tl.Parent = frame
+                    titleLbl = tl
+                    local cl = Instance.new("TextLabel")
+                    cl.Size = UDim2.new(1, -16, 1, -24)
+                    cl.Position = UDim2.new(0, 8, 0, 22)
+                    cl.BackgroundTransparency = 1
+                    cl.TextXAlignment = Enum.TextXAlignment.Left
+                    cl.TextYAlignment = Enum.TextYAlignment.Top
+                    cl.TextWrapped = true
+                    cl.Font = Enum.Font.Gotham
+                    cl.TextSize = 12
+                    cl.TextColor3 = Color3.fromRGB(180, 180, 190)
+                    cl.Text = props.Content or ""
+                    cl.Parent = frame
+                    contentLbl = cl
+                end,
+            })
+        end)
+        return handle
+    end
+
+    function tab:AddToggle(id, props)
+        local entry = { Value = props.Default == true }
+        local el
+        el = rayTab:CreateToggle({
+            name = props.Title, description = props.Description, value = props.Default == true, flag = id,
+            callback = function(v)
+                entry.Value = v == true
+                if props.Callback then props.Callback(entry.Value) end
+            end,
+        })
+        function entry:SetValue(v)
+            self.Value = v == true
+            if el then pcall(function() el:Set(self.Value) end) end
+        end
+        function entry:SetDesc(t)
+            pcall(function() if el and el.SetDescription then el:SetDescription(t) end end)
+        end
+        function entry:OnChanged(fn)
+            if el and el.OnChanged then el:OnChanged(fn) end
+        end
+        FluentRef.Options[id] = entry
+        return entry
+    end
+
+    function tab:AddSlider(id, props)
+        local rounding = props.Rounding or 0
+        local entry = { Value = tonumber(props.Default) or tonumber(props.Min) or 0 }
+        local el = rayTab:CreateSlider({
+            name = props.Title, description = props.Description,
+            range = { props.Min or 0, props.Max or 100 },
+            increment = 10 ^ (-rounding),
+            value = entry.Value, flag = id,
+            callback = function(v)
+                entry.Value = tonumber(v) or entry.Value
+                if props.Callback then props.Callback(entry.Value) end
+            end,
+        })
+        function entry:SetValue(v)
+            local num = tonumber(v)
+            if num then
+                self.Value = num
+                if el then pcall(function() el:Set(num) end) end
+            end
+        end
+        function entry:OnChanged(fn)
+            if el and el.OnChanged then el:OnChanged(fn) end
+        end
+        FluentRef.Options[id] = entry
+        return entry
+    end
+
+    function tab:AddInput(id, props)
+        local entry = { Value = tostring(props.Default or "") }
+        local el = rayTab:CreateInput({
+            name = props.Title, description = props.Description, placeholder = props.Placeholder,
+            value = entry.Value, flag = id,
+            callback = function(t)
+                entry.Value = tostring(t)
+                if props.Callback then props.Callback(entry.Value) end
+            end,
+        })
+        function entry:SetValue(v)
+            self.Value = tostring(v or "")
+            if el then pcall(function() el:Set(self.Value) end) end
+        end
+        FluentRef.Options[id] = entry
+        return entry
+    end
+
+    function tab:AddButton(props)
+        local el
+        pcall(function()
+            el = rayTab:CreateButton({ name = props.Title, description = props.Description, callback = props.Callback })
+        end)
+        return el or {}
+    end
+
+    function tab:AddKeybind(id, props)
+        local entry = { Value = props.Default }
+        local el
+        el = rayTab:CreateKeybind({
+            name = props.Title, description = props.Description, value = props.Default, hold = false, flag = id,
+            callback = function(key)
+                if props.Callback then props.Callback(true) end
+            end,
+            onChanged = function(newKey)
+                entry.Value = newKey
+                if props.ChangedCallback then props.ChangedCallback(newKey) end
+            end,
+        })
+        function entry:SetValue(v)
+            self.Value = v
+            if el then pcall(function() el:Set(v) end) end
+        end
+        FluentRef.Options[id] = entry
+        return entry
+    end
+
+    function tab:AddDropdown(id, props)
+        local entry = { Value = props.Default }
+        function entry:SetValue(v) self.Value = v end
+        FluentRef.Options[id] = entry
+        return entry
+    end
+
+    return tab
+end
+
+local function makeRayfieldFluent()
+    local RayfieldLib = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+    local F = { Unloaded = false, Options = {} }
+    local rayWin
+    function F:Notify(props)
+        pcall(function()
+            if rayWin then
+                rayWin:Notify({ title = props.Title or "", content = props.Content or "" })
+            end
+        end)
+    end
+    function F:Destroy()
+        self.Unloaded = true
+    end
+    function F:CreateWindow(props)
+        rayWin = RayfieldLib:CreateWindow({
+            name = props.Title or "Ohio",
+            subtitle = props.SubTitle or "",
+            sidebarLayout = true,
+        })
+        local W = { Minimized = false, TabHolder = Instance.new("Frame"), _tabs = {} }
+        function W:CreateSection(p)
+            pcall(function()
+                rayWin:CreateSection({ name = p.name or p.Title or "" })
+            end)
+        end
+        function W:AddTab(p)
+            local rayTab
+            local ok = pcall(function()
+                rayTab = rayWin:CreateTab({ name = p.Title, icon = p.Icon })
+            end)
+            if not ok or not rayTab then
+                pcall(function() rayTab = rayWin:CreateTab({ name = p.Title }) end)
+            end
+            if not rayTab then
+                local t = { Container = makeListContainer() }
+                function t:AddParagraph() return {} end
+                function t:AddToggle() return {} end
+                function t:AddSlider() return {} end
+                function t:AddInput() return {} end
+                function t:AddButton() return {} end
+                function t:AddKeybind() return {} end
+                function t:AddDropdown() return {} end
+                table.insert(self._tabs, t)
+                return t
+            end
+            local t = makeRayfieldTab(F, rayTab, p.Title)
+            table.insert(self._tabs, t)
+            return t
+        end
+        function W:SelectTab(n)
+            local t = self._tabs[n]
+            if t and t._ray then
+                pcall(function() t._ray:Select() end)
+            end
+        end
+        function W:Minimize()
+            self.Minimized = not self.Minimized
+            pcall(function()
+                if self.Minimized then
+                    rayWin:Hide()
+                else
+                    rayWin:Show()
+                end
+            end)
+        end
+        function W:Destroy()
+            F.Unloaded = true
+            pcall(function() rayWin:Unload() end)
+        end
+        return W
+    end
+    return F
+end
+
+local Fluent
+if UI_HEADLESS_BOOT then
+    Fluent = makeStubFluent()
+    print("[ohio] ServerHop headless: UI не загружается")
+else
+    Fluent = makeRayfieldFluent()
+end
 
 local Window = Fluent:CreateWindow({
     Title = "Ohio · Пикапы",
@@ -200,18 +523,26 @@ local Window = Fluent:CreateWindow({
     Size = UDim2.fromOffset(640, 500),
     Acrylic = true,
     Theme = "Darker",
-    MinimizeKey = Enum.KeyCode.LeftControl,
+    MinimizeKey = Enum.KeyCode.F9, -- внутренняя клавиша Fluent на F9 (None нельзя: KeyCode.None==0 совпадает с кликом мыши); основная — наш RightShift-кейбинд
 })
 
-local Tabs = {
-    Pickups = Window:AddTab({ Title = "Пикапы", Icon = "package" }),
-    Favorites = Window:AddTab({ Title = "Избранное", Icon = "star" }),
-    AutoFarm = Window:AddTab({ Title = "АвтоФарм", Icon = "zap" }),
-    Teleports = Window:AddTab({ Title = "Телепорты", Icon = "map-pin" }),
-    ServerHop = Window:AddTab({ Title = "АвтоФарм ServerHop", Icon = "refresh-cw" }),
-    AllItems = Window:AddTab({ Title = "Все предметы", Icon = "grid" }),
-    Settings = Window:AddTab({ Title = "Настройки", Icon = "settings" }),
-}
+local Tabs = {}
+Window:CreateSection({ name = "Фарм" })
+Tabs.Pickups = Window:AddTab({ Title = "Пикапы", Icon = "package" })
+Tabs.Favorites = Window:AddTab({ Title = "Избранное", Icon = "star" })
+Tabs.AutoFarm = Window:AddTab({ Title = "АвтоФарм", Icon = "zap" })
+Tabs.ServerHop = Window:AddTab({ Title = "АвтоФарм ServerHop", Icon = "refresh-cw" })
+Tabs.AllItems = Window:AddTab({ Title = "Все предметы", Icon = "grid" })
+Window:CreateSection({ name = "Телепорт" })
+Tabs.Teleports = Window:AddTab({ Title = "Телепорты", Icon = "map-pin" })
+Window:CreateSection({ name = "ПВП" })
+Tabs.PvP = Window:AddTab({ Title = "ПвП", Icon = "swords" })
+Window:CreateSection({ name = "Игрок" })
+Tabs.Player = Window:AddTab({ Title = "Игрок", Icon = "user" })
+Window:CreateSection({ name = "ESP" })
+Tabs.ESP = Window:AddTab({ Title = "ESP", Icon = "eye" })
+Window:CreateSection({ name = "Настройки" })
+Tabs.Settings = Window:AddTab({ Title = "Настройки", Icon = "settings" })
 
 local Options = Fluent.Options
 
@@ -429,12 +760,7 @@ local function applyHopConfig(t)
     end
     if t.headless ~= false then
         pcall(function()
-            if not Window.Minimized then
-                Window:Minimize()
-            end
-            if Window.Root then
-                Window.Root.Visible = false
-            end
+            Window:Destroy()
         end)
     end
     saveHopHistory()
@@ -2690,7 +3016,6 @@ local function buildHopCopyText()
         table.insert(itemStrs, string.format("%q", nm))
     end
     local lines = {
-        string.format("loadstring(game:HttpGet(%q))()", HOP_LOADSTRING_URL),
         "getgenv().__OhioServerHopConfig = {",
         "  enabled = true, headless = true,",
         string.format(
@@ -2704,6 +3029,7 @@ local function buildHopCopyText()
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
+        string.format("loadstring(game:HttpGet(%q))()", HOP_LOADSTRING_URL),
     }
     return table.concat(lines, "\n")
 end
@@ -2730,6 +3056,25 @@ Tabs.ServerHop:AddButton({
         end
         print("[ohio] hop-конфиг (" .. #text .. " байт): " .. text:sub(1, 120) .. "…")
     end,
+})
+
+---------------------------------------------------------------------------
+-- UI: ПвП / Игрок / ESP (пока пустые)
+---------------------------------------------------------------------------
+
+Tabs.PvP:AddParagraph({
+    Title = "ПвП",
+    Content = "Пусто — заполним позже.",
+})
+
+Tabs.Player:AddParagraph({
+    Title = "Игрок",
+    Content = "Пусто — заполним позже.",
+})
+
+Tabs.ESP:AddParagraph({
+    Title = "ESP",
+    Content = "Пусто — заполним позже.",
 })
 
 ---------------------------------------------------------------------------
@@ -3033,6 +3378,116 @@ Tabs.Settings:AddSlider("FavInterval", {
         if toggle and toggle.SetDesc then
             toggle:SetDesc(string.format("Каждые %s c искать и забирать (E)", tostring(value)))
         end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- Настройки: интерфейс, клавиша меню, сброс конфига
+---------------------------------------------------------------------------
+
+Tabs.Settings:AddButton({
+    Title = "Сбросить конфиг",
+    Description = "Все настройки и избранное — к значениям по умолчанию",
+    Callback = function()
+        cfg.world = true
+        cfg.cash = true
+        cfg.sort = true
+        cfg.maxDist = 250
+        cfg.filter = ""
+        cfg.autoFav = false
+        cfg.autoTeleport = true
+        cfg.interval = 1
+        cfg.farmBank = true
+        cfg.farmSafe = true
+        cfg.farmCash = true
+        cfg.minCash = 500
+        cfg.autoUseBoxes = false
+        cfg.hopFavSec = 13
+        cfg.hopMinAway = 10
+        cfg.hopRetry = 20
+        cfg.hpThreshold = 50
+
+        table.clear(favSet)
+        for _, nm in ipairs(FAVORITES) do
+            favSet[norm(nm)] = nm
+        end
+        table.clear(FS.userFavs)
+        for k, v in pairs(favSet) do
+            FS.userFavs[k] = v
+        end
+        table.clear(FS.exceptions)
+
+        local function syncReset(key, val)
+            local o = Options and Options[key]
+            if o and o.SetValue then
+                pcall(function() o:SetValue(val) end)
+            end
+        end
+        syncReset("ShowWorld", true)
+        syncReset("ShowCash", true)
+        syncReset("SortDistance", true)
+        syncReset("AutoFav", false)
+        syncReset("AutoFavTeleport", true)
+        syncReset("FarmBank", true)
+        syncReset("FarmSafe", true)
+        syncReset("FarmCash", true)
+        syncReset("AutoUseBoxes", false)
+        syncReset("HopBank", true)
+        syncReset("HopSafe", true)
+        syncReset("HopMoney", true)
+        syncReset("MaxDist", 250)
+        syncReset("FavInterval", 1)
+        syncReset("MinCash", 500)
+        syncReset("FarmHP", 50)
+        syncReset("HopFavSec", 13)
+        syncReset("HopMinAway", 10)
+        syncReset("HopRetry", 20)
+
+        pcall(function() saveOhioConfig(true) end)
+        Fluent:Notify({ Title = "Настройки", Content = "Конфиг сброшен к дефолту. Перезапусти скрипт для полного применения.", Duration = 3 })
+    end,
+})
+
+Tabs.Settings:AddButton({
+    Title = "Сохранить конфиг",
+    Description = "В ohio_config.json (workspace)",
+    Callback = function()
+        pcall(function() saveOhioConfig(true) end)
+        Fluent:Notify({ Title = "Настройки", Content = "Конфиг сохранён", Duration = 2 })
+    end,
+})
+
+Tabs.Settings:AddButton({
+    Title = "Загрузить конфиг",
+    Description = "Из ohio_config.json (workspace)",
+    Callback = function()
+        loadOhioConfig()
+        local function syncLoad(key, val)
+            local o = Options and Options[key]
+            if o and o.SetValue then
+                pcall(function() o:SetValue(val) end)
+            end
+        end
+        syncLoad("ShowWorld", cfg.world)
+        syncLoad("ShowCash", cfg.cash)
+        syncLoad("SortDistance", cfg.sort)
+        syncLoad("AutoFav", cfg.autoFav)
+        syncLoad("AutoFavTeleport", cfg.autoTeleport)
+        syncLoad("FarmBank", cfg.farmBank)
+        syncLoad("FarmSafe", cfg.farmSafe)
+        syncLoad("FarmCash", cfg.farmCash)
+        syncLoad("AutoUseBoxes", cfg.autoUseBoxes)
+        syncLoad("HopBank", cfg.farmBank)
+        syncLoad("HopSafe", cfg.farmSafe)
+        syncLoad("HopMoney", cfg.farmCash)
+        syncLoad("MaxDist", cfg.maxDist)
+        syncLoad("FavInterval", cfg.interval)
+        syncLoad("MinCash", cfg.minCash)
+        syncLoad("FarmHP", cfg.hpThreshold)
+        syncLoad("HopFavSec", cfg.hopFavSec)
+        syncLoad("HopMinAway", cfg.hopMinAway)
+        syncLoad("HopRetry", cfg.hopRetry)
+        Fluent:Notify({ Title = "Настройки", Content = "Конфиг загружен. Перезапусти скрипт для полного применения каталога.", Duration = 3 })
     end,
 })
 
