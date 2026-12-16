@@ -121,6 +121,277 @@ local function norm(s)
     return string.lower(tostring(s))
 end
 
+-- ссылка на этот файл в GitHub (для копируемых лоадстрингов)
+local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/ohio_pickups.luau"
+
+---------------------------------------------------------------------------
+-- Локализация (русский / английский)
+---------------------------------------------------------------------------
+
+local LOC = { lang = "ru" }
+
+-- словарь: русская строка (ключ) -> английский перевод
+local EN = {
+    -- окно / вкладки / секции
+    ["Ohio · Пикапы"] = "Ohio · Pickups",
+    ["реальные названия"] = "real names",
+    ["Фарм"] = "Farm",
+    ["Пикапы"] = "Pickups",
+    ["Избранное"] = "Favorites",
+    ["АвтоФарм"] = "AutoFarm",
+    ["АвтоФарм ServerHop"] = "AutoFarm ServerHop",
+    ["Все предметы"] = "All Items",
+    ["Телепорт"] = "Teleport",
+    ["Телепорты"] = "Teleports",
+    ["ПВП"] = "PVP",
+    ["ПвП"] = "PvP",
+    ["Игрок"] = "Player",
+    ["ESP"] = "ESP",
+    ["Настройки"] = "Settings",
+    ["Сервертаргет"] = "Server Target",
+    ["ПлеерСпайп"] = "Player Spy",
+
+    -- Пикапы
+    ["Пикапы на земле"] = "Pickups on ground",
+    ["Список обновляется сам. Слева у каждой строки — Teleport."] = "The list updates automatically. Each row has Teleport on the left.",
+    ["Поиск"] = "Search",
+    ["Фильтр по названию"] = "Filter by name",
+    ["например: gold"] = "e.g. gold",
+    ["Teleport к ближайшему"] = "Teleport to nearest",
+    ["Прыжок к самому близкому пикапу"] = "Jump to the closest pickup",
+    ["Пикапов не найдено"] = "No pickups found",
+    ["Сейчас ничего из списка на земле нет"] = "Nothing from the list is on the ground right now",
+
+    -- Избранное
+    ["Авто-сбор избранного"] = "Auto-collect favorites",
+    ["Каждые N секунд искать и забирать (E)"] = "Search and grab every N seconds (E)",
+    ["Авто-сбор"] = "Auto-collect",
+    ["выключен"] = "disabled",
+    ["включён"] = "enabled",
+    ["Телепорт к предмету"] = "Teleport to item",
+    ["Выкл. — собирать только то, что рядом"] = "Off — collect only what is nearby",
+    ["Собрать сейчас"] = "Collect now",
+    ["Один проход по избранному на земле"] = "One pass over favorites on the ground",
+    ["На земле ничего нет"] = "Nothing on the ground",
+    ["Забрал"] = "Grabbed",
+
+    -- АвтоФарм
+    ["Приоритеты: здоровье → банк → сейфы → деньги → избранное. Переключение циклов автоматическое, телепорты централизованы."] = "Priorities: health → bank → safes → money → favorites. Cycles switch automatically, teleports are centralized.",
+    ["Главный выключатель (все циклы)"] = "Master switch (all cycles)",
+    ["Банк"] = "Bank",
+    ["Деньги, хранилище (TNT), лут"] = "Money, vault (TNT), loot",
+    ["Сейфы и сундуки"] = "Safes and chests",
+    ["Отмычки покупаются сами"] = "Lockpicks are bought automatically",
+    ["Деньги с пола"] = "Money from the floor",
+    ["Пачки дороже суммы ниже"] = "Bundles above the amount below",
+    ["Мин. сумма пачки"] = "Min. bundle amount",
+    ["Собирать пачки дороже этой суммы ($)"] = "Collect bundles above this amount ($)",
+    ["Юзать Component Box"] = "Use Component Box",
+    ["Сразу открывать подобранные ящики"] = "Open picked-up boxes immediately",
+    ["HP для лечения"] = "HP for healing",
+    ["Уходим лечиться при HP ниже порога"] = "Go heal when HP is below threshold",
+    ["Сбросить исключения"] = "Reset exceptions",
+    ["Имена из «can't pick up any more» и недостижимые экземпляры"] = "Names from \"can't pick up any more\" and unreachable instances",
+
+    -- Телепорты
+    ["Один клик — и ты у банка, ювелирки или дома (через центральный телепорт)."] = "One click and you are at the bank, jewelry store or home (via the central teleport).",
+    ["К хранилищу / кассе банка"] = "To the vault / bank cashier",
+    ["Банк не найден"] = "Bank not found",
+    ["Ювелирный магазин"] = "Jewelry store",
+    ["К двери ювелирки"] = "To the jewelry store door",
+    ["Ювелирный магазин (точка внутри)"] = "Jewelry store (inside point)",
+    ["Ювелирка не найдена"] = "Jewelry store not found",
+    ["Свой дом"] = "My home",
+    ["К своему участку (Zone с owner = ты)"] = "To your plot (Zone with owner = you)",
+    ["Свой участок не найден"] = "Your plot not found",
+
+    -- ServerHop
+    ["Одноцикловый проход: банк → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается."] = "Single-cycle pass: bank → safes → favorites for N seconds (timer pauses while banking/low HP) → hop to a server not visited for ≥10 minutes. The button below copies the GitHub loadstring + config; the UI is not loaded on the new server.",
+    ["Брать: банк"] = "Take: bank",
+    ["Вскрытие и деньги банка"] = "Vault cracking and bank money",
+    ["Брать: сейфы"] = "Take: safes",
+    ["Все сейфы на входе в фазу"] = "All safes present at phase start",
+    ["Брать: деньги с пола"] = "Take: floor money",
+    ["Пачки дороже «Мин. сумма пачки»"] = "Bundles above \"Min. bundle amount\"",
+    ["Брать: избранное"] = "Take: favorites",
+    ["Предметы из галочек каталога"] = "Items checked in the catalog",
+    ["Время избранного (сек)"] = "Favorites time (sec)",
+    ["Активных секунд поиска перед хопом"] = "Active search seconds before hopping",
+    ["Мин. отсутствие на сервере"] = "Min. absence on a server",
+    ["Хоп только туда, где не был столько минут"] = "Hop only to servers not visited for this many minutes",
+    ["Пауза поиска сервера (сек)"] = "Server search pause (sec)",
+    ["Если подходящего сервера нет — ждать и повторять"] = "If no suitable server — wait and retry",
+    ["Скопировать настройки"] = "Copy settings",
+    ["Loadstring с GitHub + конфиг ниже — вставить на новом сервере"] = "GitHub loadstring + config below — paste on the new server",
+    ["Буфер недоступен — конфиг в ohio_hop_loader.luau (workspace)"] = "Clipboard unavailable — config saved to ohio_hop_loader.luau (workspace)",
+    ["Настройки скопированы в буфер"] = "Settings copied to clipboard",
+
+    -- пустые вкладки
+    ["Пусто — заполним позже."] = "Empty — to be filled later.",
+
+    -- каталог
+    ["Загрузка каталога…"] = "Loading catalog…",
+    ["Полный каталог игры. Галочка = предмет в избранном (подсветка, вкладка «Избранное», подбор автофармом)."] = "Full game catalog. Checkbox = item is favorite (highlight, Favorites tab, AutoFarm pickup).",
+    ["например: glock"] = "e.g. glock",
+
+    -- Настройки
+    ["Названия в мире"] = "World labels",
+    ["Подписи над пикапами"] = "Labels above pickups",
+    ["Денежные пачки"] = "Cash bundles",
+    ["Показывать CashBundle в списке"] = "Show CashBundle in the list",
+    ["Сортировать по дистанции"] = "Sort by distance",
+    ["Ближайшие сверху"] = "Closest on top",
+    ["Дистанция подписей"] = "Label distance",
+    ["0 — показывать всегда"] = "0 — always show",
+    ["Интервал авто-сбора"] = "Auto-collect interval",
+    ["Секунд между проверками избранного"] = "Seconds between favorites checks",
+    ["Вебхук о подборе избранного"] = "Favorite pickup webhook",
+    ["Discord-сообщение при успешном подборе"] = "Discord message on successful pickup",
+    ["Адрес бота (https://хост/notify) или Discord webhook"] = "Bot address (https://host/notify) or Discord webhook",
+    ["Общий секрет с ботом (пусто — без проверки)"] = "Shared bot secret (empty — no check)",
+    ["Язык"] = "Language",
+    ["Язык интерфейса"] = "Interface language",
+    ["Сбросить конфиг"] = "Reset config",
+    ["Все настройки и избранное — к значениям по умолчанию"] = "All settings and favorites — to defaults",
+    ["Конфиг сброшен к дефолту. Перезапусти скрипт для полного применения."] = "Config reset to defaults. Restart the script for full effect.",
+    ["Сохранить конфиг"] = "Save config",
+    ["В ohio_config.json (workspace)"] = "To ohio_config.json (workspace)",
+    ["Конфиг сохранён"] = "Config saved",
+    ["Загрузить конфиг"] = "Load config",
+    ["Из ohio_config.json (workspace)"] = "From ohio_config.json (workspace)",
+    ["Конфиг загружен. Перезапусти скрипт для полного применения каталога."] = "Config loaded. Restart the script for the catalog to fully apply.",
+
+    -- ПлеерСпайп
+    ["Хоп по серверам и проверка игроков из списка. Если никого из указанных нет — следующий сервер. Если найден хотя бы один (при 2+ указанных — даже если остальных нет) — поиск останавливается, статус пишется в консоль и отправляется в вебхук (если включено)."] = "Hops between servers and checks players from the list. If none of the specified players are present — goes to the next server. If at least one is found (with 2+ specified — even if the others are absent) — searching stops, status is printed to the console and a webhook is sent (if enabled).",
+    ["Имена игроков"] = "Player names",
+    ["Ники через ; (например: a; b)"] = "Names separated by ; (e.g.: a; b)",
+    ["ник1; ник2"] = "name1; name2",
+    ["Интервал между серверхопами (сек)"] = "Interval between server hops (sec)",
+    ["Пауза на сервере перед проверкой игроков и хопом"] = "Time on a server before checking players and hopping",
+    ["Уведомлять на вебхук"] = "Notify via webhook",
+    ["Отправлять сообщение в Discord при обнаружении игрока"] = "Send a Discord message when a player is detected",
+    ["Скопировать лоадстринг"] = "Copy loadstring",
+    ["Конфиг + loadstring с GitHub — вставить в executor"] = "Config + GitHub loadstring — paste into the executor",
+    ["Впиши хотя бы одного игрока"] = "Enter at least one player name",
+    ["Лоадстринг скопирован в буфер"] = "Loadstring copied to clipboard",
+    ["Буфер недоступен — конфиг в ohio_spy_loader.luau (workspace)"] = "Clipboard unavailable — config saved to ohio_spy_loader.luau (workspace)",
+
+    -- приветствие
+    ["Ohio · Пикапы + АвтоФарм"] = "Ohio · Pickups + AutoFarm",
+    ["Монолит загружен. АвтоФарм — вкладка «АвтоФарм»."] = "Monolith loaded. AutoFarm is in the \"AutoFarm\" tab.",
+}
+
+local function tr(s)
+    if type(s) ~= "string" then return s end
+    if LOC.lang == "en" then
+        return EN[s] or s
+    end
+    return s
+end
+
+-- выбор строки по текущему языку (для динамических строк с format)
+local function L(ru, en)
+    if LOC.lang == "en" then return en end
+    return ru
+end
+
+local function normalizeLang(v)
+    v = string.lower(tostring(v or ""))
+    if v == "en" or v == "english" or v == "английский" then return "en" end
+    return "ru"
+end
+
+-- заранее читаем язык из конфига, чтобы окно/вкладки создались сразу на нужном языке
+do
+    local ok, txt = pcall(readfile, "ohio_config.json")
+    if ok and type(txt) == "string" and txt ~= "" then
+        local ok2, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(txt)
+        end)
+        if ok2 and type(data) == "table" and type(data.cfg) == "table" then
+            LOC.lang = normalizeLang(data.cfg.lang)
+        end
+    end
+end
+
+-- реестр элементов UI для перевода на лету
+local L10N = {
+    elements = {},     -- { el = rayfield-элемент, title = ru, desc = ru }
+    paragraphs = {},   -- { handle, title = ru, content = ru }
+    tabs = {},         -- { ray = rayTab, ru = ru, last = текущий текст }
+    sections = {},     -- { sec = tabSection, ru = ru }
+    hooks = {},        -- функции, обновляющие динамические подписи
+}
+
+local function addLangHook(fn)
+    table.insert(L10N.hooks, fn)
+end
+
+local function applyLanguage()
+    for _, rec in ipairs(L10N.elements) do
+        if rec.el then
+            pcall(function() rec.el:SetName(tr(rec.title)) end)
+            if rec.desc and rec.desc ~= "" then
+                pcall(function() rec.el:SetDescription(tr(rec.desc)) end)
+            end
+        end
+    end
+    for _, rec in ipairs(L10N.paragraphs) do
+        if rec.handle then
+            local t = tr(rec.title)
+            local c = tr(rec.content)
+            pcall(function() rec.handle:SetTitle(t) end)
+            pcall(function() rec.handle:SetContent(c) end)
+        end
+    end
+    for _, rec in ipairs(L10N.tabs) do
+        local ray = rec.ray
+        if ray then
+            local newName = tr(rec.ru)
+            pcall(function()
+                if ray.topbarItem then
+                    for _, d in ipairs(ray.topbarItem:GetDescendants()) do
+                        if d:IsA("TextLabel") and (d.Text == rec.last or not rec.last) then
+                            d.Text = newName
+                        end
+                    end
+                end
+                if ray.tabPage then ray.tabPage.Name = newName end
+            end)
+            ray.name = newName
+            rec.last = newName
+        end
+    end
+    for _, rec in ipairs(L10N.sections) do
+        local sec = rec.sec
+        if sec then
+            local newName = tr(rec.ru)
+            pcall(function()
+                if sec.title then sec.title.Text = newName end
+                sec.name = newName
+                if sec.main then sec.main.Name = newName end
+            end)
+        end
+    end
+    if L10N.window and L10N.window.ray then
+        local w = L10N.window
+        pcall(function()
+            if w.ray.title then w.ray.title.Text = tr(w.title) end
+            if w.ray.subtitle then w.ray.subtitle.Text = tr(w.subtitle) end
+        end)
+    end
+    for _, fn in ipairs(L10N.hooks) do
+        pcall(fn)
+    end
+end
+
+local function fmtStuds(dist)
+    if LOC.lang == "en" then
+        return string.format("%d studs", dist)
+    end
+    return string.format("%d студов", dist)
+end
+
 -- конфиг серверхопа (ставится сниппетом «Скопировать настройки» ДО вызова загрузчика)
 local SERVERHOP_CFG = getgenv().__OhioFarmConfig
 if type(SERVERHOP_CFG) ~= "table" then
@@ -190,6 +461,10 @@ end
 genv.__OhioFarmEpoch = (genv.__OhioFarmEpoch or 0) + 1
 local MY_EPOCH = genv.__OhioFarmEpoch
 local hopBootConfig = genv.__OhioServerHopConfig
+local spyBootConfig = genv.__OhioPlayerSpyConfig
+if type(spyBootConfig) ~= "table" then spyBootConfig = nil end
+local SPY_ACTIVE = spyBootConfig ~= nil and spyBootConfig.enabled ~= false
+local SPY_HEADLESS = SPY_ACTIVE and spyBootConfig.headless ~= false
 
 -- UI-слой: Rayfield Gen2 (обычный режим) / стаб (ServerHop headless — UI не грузится вообще)
 local UI_HEADLESS_BOOT = false
@@ -201,6 +476,9 @@ do
     local srvCfg
     pcall(function() srvCfg = SERVERHOP_CFG end)
     if type(srvCfg) == "table" and srvCfg.headless == true then
+        UI_HEADLESS_BOOT = true
+    end
+    if SPY_HEADLESS then
         UI_HEADLESS_BOOT = true
     end
 end
@@ -286,6 +564,12 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
         end)
     end
 
+    local function registerElement(el, props)
+        if props and props.Title and el then
+            table.insert(L10N.elements, { el = el, title = props.Title, desc = props.Description })
+        end
+    end
+
     function tab:AddParagraph(props)
         local titleLbl, contentLbl
         local handle = {}
@@ -293,7 +577,7 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
         function handle:SetTitle(t) if titleLbl then titleLbl.Text = tostring(t) end end
         pcall(function()
             rayTab:CreateCustom({
-                name = props.Title or "Paragraph", value = 0, flag = "Para_" .. tostring(props.Title), height = 58,
+                name = tr(props.Title or "Paragraph"), value = 0, flag = "Para_" .. tostring(props.Title), height = 58,
                 render = function(frame)
                     local tl = Instance.new("TextLabel")
                     tl.Size = UDim2.new(1, -16, 0, 18)
@@ -303,7 +587,7 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
                     tl.Font = Enum.Font.GothamBold
                     tl.TextSize = 14
                     tl.TextColor3 = Color3.fromRGB(235, 235, 240)
-                    tl.Text = props.Title or ""
+                    tl.Text = tr(props.Title or "")
                     tl.Parent = frame
                     titleLbl = tl
                     local cl = Instance.new("TextLabel")
@@ -316,12 +600,15 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
                     cl.Font = Enum.Font.Gotham
                     cl.TextSize = 12
                     cl.TextColor3 = Color3.fromRGB(180, 180, 190)
-                    cl.Text = props.Content or ""
+                    cl.Text = tr(props.Content or "")
                     cl.Parent = frame
                     contentLbl = cl
                 end,
             })
         end)
+        if props and props.Title then
+            table.insert(L10N.paragraphs, { handle = handle, title = props.Title, content = props.Content or "" })
+        end
         return handle
     end
 
@@ -329,12 +616,13 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
         local entry = { Value = props.Default == true }
         local el
         el = rayTab:CreateToggle({
-            name = props.Title, description = props.Description, value = props.Default == true, flag = id,
+            name = tr(props.Title), description = tr(props.Description), value = props.Default == true, flag = id,
             callback = function(v)
                 entry.Value = v == true
                 if props.Callback then props.Callback(entry.Value) end
             end,
         })
+        registerElement(el, props)
         function entry:SetValue(v)
             self.Value = v == true
             if el then pcall(function() el:Set(self.Value) end) end
@@ -353,7 +641,7 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
         local rounding = props.Rounding or 0
         local entry = { Value = tonumber(props.Default) or tonumber(props.Min) or 0 }
         local el = rayTab:CreateSlider({
-            name = props.Title, description = props.Description,
+            name = tr(props.Title), description = tr(props.Description),
             range = { props.Min or 0, props.Max or 100 },
             increment = 10 ^ (-rounding),
             value = entry.Value, flag = id,
@@ -362,6 +650,7 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
                 if props.Callback then props.Callback(entry.Value) end
             end,
         })
+        registerElement(el, props)
         function entry:SetValue(v)
             local num = tonumber(v)
             if num then
@@ -379,13 +668,14 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
     function tab:AddInput(id, props)
         local entry = { Value = tostring(props.Default or "") }
         local el = rayTab:CreateInput({
-            name = props.Title, description = props.Description, placeholder = props.Placeholder,
+            name = tr(props.Title), description = tr(props.Description), placeholder = tr(props.Placeholder),
             value = entry.Value, flag = id,
             callback = function(t)
                 entry.Value = tostring(t)
                 if props.Callback then props.Callback(entry.Value) end
             end,
         })
+        registerElement(el, props)
         function entry:SetValue(v)
             self.Value = tostring(v or "")
             if el then pcall(function() el:Set(self.Value) end) end
@@ -397,8 +687,9 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
     function tab:AddButton(props)
         local el
         pcall(function()
-            el = rayTab:CreateButton({ name = props.Title, description = props.Description, callback = props.Callback })
+            el = rayTab:CreateButton({ name = tr(props.Title), description = tr(props.Description), callback = props.Callback })
         end)
+        registerElement(el, props)
         return el or {}
     end
 
@@ -406,7 +697,7 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
         local entry = { Value = props.Default }
         local el
         el = rayTab:CreateKeybind({
-            name = props.Title, description = props.Description, value = props.Default, hold = false, flag = id,
+            name = tr(props.Title), description = tr(props.Description), value = props.Default, hold = false, flag = id,
             callback = function(key)
                 if props.Callback then props.Callback(true) end
             end,
@@ -415,6 +706,7 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
                 if props.ChangedCallback then props.ChangedCallback(newKey) end
             end,
         })
+        registerElement(el, props)
         function entry:SetValue(v)
             self.Value = v
             if el then pcall(function() el:Set(v) end) end
@@ -424,8 +716,33 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
     end
 
     function tab:AddDropdown(id, props)
-        local entry = { Value = props.Default }
-        function entry:SetValue(v) self.Value = v end
+        local options = props.Options or {}
+        local default = props.Default
+        if default == nil then default = options[1] end
+        local entry = { Value = default }
+        local el
+        local okCall = pcall(function()
+            el = rayTab:CreateDropdown({
+                name = tr(props.Title), description = tr(props.Description),
+                options = options, value = default, flag = id,
+                callback = function(v)
+                    local val = v
+                    if type(val) == "table" then val = val[1] or val[#val] end
+                    entry.Value = val
+                    if props.Callback then props.Callback(val) end
+                end,
+            })
+        end)
+        if okCall and el then registerElement(el, props) end
+        function entry:SetValue(v)
+            self.Value = v
+            if el then
+                pcall(function() el:Set(v, true) end)
+            end
+        end
+        function entry:OnChanged(fn)
+            if el and el.OnChanged then el:OnChanged(fn) end
+        end
         FluentRef.Options[id] = entry
         return entry
     end
@@ -440,7 +757,7 @@ local function makeRayfieldFluent()
     function F:Notify(props)
         pcall(function()
             if rayWin then
-                rayWin:Notify({ title = props.Title or "", content = props.Content or "" })
+                rayWin:Notify({ title = tr(props.Title or ""), content = tr(props.Content or "") })
             end
         end)
     end
@@ -448,24 +765,32 @@ local function makeRayfieldFluent()
         self.Unloaded = true
     end
     function F:CreateWindow(props)
+        local winTitle = props.Title or "Ohio"
+        local winSubTitle = props.SubTitle or ""
         rayWin = RayfieldLib:CreateWindow({
-            name = props.Title or "Ohio",
-            subtitle = props.SubTitle or "",
+            name = tr(winTitle),
+            subtitle = tr(winSubTitle),
             sidebarLayout = true,
         })
-        local W = { Minimized = false, TabHolder = Instance.new("Frame"), _tabs = {} }
+        L10N.window = { ray = rayWin, title = winTitle, subtitle = winSubTitle }
+        local W = { Minimized = false, TabHolder = Instance.new("Frame"), _tabs = {}, Options = F.Options, _rayWin = rayWin }
         function W:CreateSection(p)
+            local ru = p.name or p.Title or ""
             pcall(function()
-                rayWin:CreateSection({ name = p.name or p.Title or "" })
+                local sec = rayWin:CreateSection({ name = tr(ru) })
+                if sec then table.insert(L10N.sections, { sec = sec, ru = ru }) end
             end)
         end
         function W:AddTab(p)
             local rayTab
             local ok = pcall(function()
-                rayTab = rayWin:CreateTab({ name = p.Title, icon = p.Icon })
+                rayTab = rayWin:CreateTab({ name = tr(p.Title), icon = p.Icon })
             end)
             if not ok or not rayTab then
-                pcall(function() rayTab = rayWin:CreateTab({ name = p.Title }) end)
+                pcall(function() rayTab = rayWin:CreateTab({ name = tr(p.Title) }) end)
+            end
+            if rayTab then
+                table.insert(L10N.tabs, { ray = rayTab, ru = p.Title, last = tr(p.Title) })
             end
             if not rayTab then
                 local t = { Container = makeListContainer() }
@@ -541,6 +866,8 @@ Window:CreateSection({ name = "Игрок" })
 Tabs.Player = Window:AddTab({ Title = "Игрок", Icon = "user" })
 Window:CreateSection({ name = "ESP" })
 Tabs.ESP = Window:AddTab({ Title = "ESP", Icon = "eye" })
+Window:CreateSection({ name = "Сервертаргет" })
+Tabs.PlayerSpy = Window:AddTab({ Title = "ПлеерСпайп", Icon = "crosshair" })
 Window:CreateSection({ name = "Настройки" })
 Tabs.Settings = Window:AddTab({ Title = "Настройки", Icon = "settings" })
 
@@ -567,10 +894,17 @@ local cfg = {
     farmCash = true,    -- цикл 3: деньги с пола дороже minCash
     minCash = 500,      -- минимальная сумма пачки денег для сбора
     autoUseBoxes = false, -- автоматически юзать подобранные Component Box
+    webhook = true,     -- слать Discord-уведомление о подборе избранного
+    webhookUrl = "https://YOUR-BOT-HOST/notify", -- адрес бота на хосте (или обычный Discord webhook URL)
+    notifySecret = "",  -- общий секрет с ботом (если задан на хосте)
     hopFavSec = 13,     -- секунд поиска избранного в hop-цикле
     hopMinAway = 10,    -- минимум минут отсутствия на сервере для хопа
     hopRetry = 20,      -- пауза поиска сервера (сек)
     hpThreshold = 50,   -- % HP, при котором уходим лечиться
+    lang = "ru",        -- язык интерфейса: "ru" / "en"
+    spyPlayers = "",    -- ПлеерСпайп: ники через ;
+    spyInterval = 10,   -- ПлеерСпайп: интервал между серверхопами (сек)
+    spyWebhook = true,  -- ПлеерСпайп: уведомлять на вебхук
 }
 
 local allRows = {}      -- [model] = { frame, nameLabel, distLabel }
@@ -621,6 +955,45 @@ end
 
 local OHIO_CONFIG_FILE = "ohio_config.json"
 local lastSavedConfig = ""
+local lastPushedConfig = nil
+local lastPushedUrl = nil
+
+-- отправка конфига боту (чтобы /get-config работал, когда бот на отдельном хосте)
+local function notifyUrlReady()
+    return type(cfg.webhookUrl) == "string" and cfg.webhookUrl ~= ""
+        and not cfg.webhookUrl:find("YOUR-BOT-HOST", 1, true)
+end
+
+local function pushConfigToBot(txt)
+    if not notifyUrlReady() then return end
+    local url = cfg.webhookUrl
+    if type(url) ~= "string" or not url:find("/notify", 1, true) then return end
+    local configUrl = url:gsub("/notify$", "/config")
+    if configUrl == url then return end
+    if txt == lastPushedConfig and configUrl == lastPushedUrl then return end
+    lastPushedConfig = txt
+    lastPushedUrl = configUrl
+
+    task.spawn(function()
+        local reqFn = request or http_request or syn_request
+        if type(reqFn) ~= "function" then return end
+        local ok, err = pcall(function()
+            reqFn({
+                Url = configUrl,
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = game:GetService("HttpService"):JSONEncode({
+                    config = game:GetService("HttpService"):JSONDecode(txt),
+                    secret = cfg.notifySecret,
+                }),
+            })
+        end)
+        if not ok then
+            lastPushedConfig = nil -- попробуем на следующем сохранении
+            warn("[ohio] config push: " .. tostring(err))
+        end
+    end)
+end
 
 local function saveOhioConfig(force)
     local data = { cfg = {} }
@@ -649,6 +1022,9 @@ local function saveOhioConfig(force)
     local okW = pcall(function()
         writefile(OHIO_CONFIG_FILE, txt)
     end)
+    if okW then
+        pushConfigToBot(txt)
+    end
     if okW and force then
         print("[ohio] конфиг сохранён в workspace (" .. OHIO_CONFIG_FILE .. ")")
     end
@@ -690,10 +1066,19 @@ local function loadOhioConfig()
             end
         end
     end
+    -- миграция: старый прямой вебхук/локальный адрес -> плейсхолдер публичного адреса бота
+    if type(cfg.webhookUrl) == "string"
+        and (cfg.webhookUrl:find("discord.com/api/webhooks", 1, true) or cfg.webhookUrl:find("127.0.0.1:8765", 1, true)) then
+        cfg.webhookUrl = "https://YOUR-BOT-HOST/notify"
+    end
+    cfg.lang = normalizeLang(cfg.lang)
+    LOC.lang = cfg.lang
     print("[ohio] конфиг загружен из workspace")
 end
 
 loadOhioConfig()
+cfg.lang = normalizeLang(cfg.lang)
+LOC.lang = cfg.lang
 
 task.spawn(function()
     while getgenv().__OhioFarmEpoch == MY_EPOCH do
@@ -768,13 +1153,77 @@ local function applyHopConfig(t)
     return true
 end
 
-if type(hopBootConfig) == "table" then
+---------------------------------------------------------------------------
+-- PlayerSpy: конфиг, разбор ников (работает через __OhioPlayerSpyConfig)
+---------------------------------------------------------------------------
+
+local spyMode = false
+local spyStop = false
+local spyCfg = {
+    targets = {},        -- { { name = "Nick", key = "nick" }, ... }
+    interval = 10,       -- секунд на сервере перед проверкой/хопом
+    webhook = true,      -- слать уведомление при обнаружении
+    webhookUrl = nil,    -- переопределение Notify URL (иначе из конфига)
+    notifySecret = nil,  -- переопределение секрета
+    minAwayMinutes = nil,
+    retrySeconds = nil,
+}
+
+local function parseSpyNames(input)
+    local list, seen = {}, {}
+    local function add(nm)
+        local s = tostring(nm or ""):match("^%s*(.-)%s*$")
+        if s ~= "" then
+            local key = string.lower(s)
+            if not seen[key] then
+                seen[key] = true
+                table.insert(list, { name = s, key = key })
+            end
+        end
+    end
+    if type(input) == "table" then
+        for _, v in ipairs(input) do add(v) end
+    elseif type(input) == "string" then
+        for part in string.gmatch(input, "[^;]+") do add(part) end
+    end
+    return list
+end
+
+local function applySpyConfig(t)
+    if type(t) ~= "table" then return false end
+    spyMode = t.enabled ~= false
+    spyStop = false
+    spyCfg.targets = parseSpyNames(t.players)
+    spyCfg.interval = math.max(1, tonumber(t.intervalSeconds or t.interval) or 10)
+    spyCfg.webhook = t.webhook ~= false
+    spyCfg.webhookUrl = (type(t.webhookUrl) == "string" and t.webhookUrl ~= "") and t.webhookUrl or nil
+    spyCfg.notifySecret = type(t.notifySecret) == "string" and t.notifySecret or nil
+    spyCfg.minAwayMinutes = tonumber(t.minAwayMinutes)
+    spyCfg.retrySeconds = tonumber(t.retrySeconds)
+    cfg.farm = false
+    hopMode = false
+    if t.headless ~= false then
+        pcall(function() Window:Destroy() end)
+    end
+    print("[ohio] PlayerSpy конфиг применён: targets=" .. tostring(#spyCfg.targets)
+        .. " interval=" .. tostring(spyCfg.interval) .. " webhook=" .. tostring(spyCfg.webhook))
+    return true
+end
+
+if SPY_ACTIVE and type(spyBootConfig) == "table" then
+    applySpyConfig(spyBootConfig)
+elseif type(hopBootConfig) == "table" then
     applyHopConfig(hopBootConfig)
 else
     -- конфиг мог прийти ниже лоадстринга в скопированном тексте: подождём до 10 с
     task.spawn(function()
         for _ = 1, 40 do
-            if hopMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
+            if hopMode or spyMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
+            local sp = getgenv().__OhioPlayerSpyConfig
+            if type(sp) == "table" and sp.enabled ~= false then
+                applySpyConfig(sp)
+                return
+            end
             local c = getgenv().__OhioServerHopConfig
             if type(c) == "table" then
                 applyHopConfig(c)
@@ -789,7 +1238,7 @@ end
 -- константы автофарма
 ---------------------------------------------------------------------------
 
-local HEAL_POS = Vector3.new(1880.93, -45.35, -181.67)     -- точка лечения (HP <= порога) и бездействия
+local HEAL_POS = Vector3.new(1870.46, -45.35, -170.91)     -- точка лечения (HP <= порога) и бездействия
 local GEM_THROW_POS = Vector3.new(1710.67, 14.58, -725.85)  -- точка броска TNT в ювелирке
 local LOWHP_RADIUS = 100    -- радиус подбора избранного у точки лечения
 local THROW_DIST = 40       -- throwDist у TNT
@@ -998,7 +1447,7 @@ local function updateRows(store, container, list, visibleFn)
         r.frame.LayoutOrder = 1000 + index
         r.nameLabel.Text = entry.name
         r.nameLabel.TextColor3 = nameColor(entry)
-        r.distLabel.Text = string.format("%d studs", math.floor(entry.dist or 0))
+        r.distLabel.Text = fmtStuds(math.floor(entry.dist or 0))
         r.frame.Visible = visibleFn == nil or visibleFn(entry)
     end
 
@@ -1153,10 +1602,10 @@ local function makeHeader(order, text)
     return frame, label
 end
 
-local allHeader, allHeaderText = makeHeader(900, "Найдено: 0")
+local allHeader, allHeaderText = makeHeader(900, L("Найдено: 0", "Found: 0"))
 allHeader.Parent = allParent
 
-local favHeader, favHeaderText = makeHeader(900, "Избранное на земле: 0")
+local favHeader, favHeaderText = makeHeader(900, L("Избранное на земле: 0", "Favorites on ground: 0"))
 favHeader.Parent = favParent
 
 local favEmpty = Instance.new("TextLabel")
@@ -1167,7 +1616,7 @@ favEmpty.Font = Enum.Font.Gotham
 favEmpty.TextSize = 12
 favEmpty.TextColor3 = Color3.fromRGB(150, 150, 160)
 favEmpty.TextXAlignment = Enum.TextXAlignment.Left
-favEmpty.Text = "Сейчас ничего из списка на земле нет"
+favEmpty.Text = tr("Сейчас ничего из списка на земле нет")
 favEmpty.Visible = false
 favEmpty.Parent = favParent
 
@@ -1222,7 +1671,7 @@ local function refresh()
                 if lbl then
                     lbl.title.Text = entry.name
                     lbl.title.TextColor3 = nameColor(entry)
-                    lbl.sub.Text = string.format("%d studs", math.floor(entry.dist))
+                    lbl.sub.Text = fmtStuds(math.floor(entry.dist))
                     if entry.favorite then
                         lbl.sub.Text = "★ " .. lbl.sub.Text
                     end
@@ -1233,11 +1682,11 @@ local function refresh()
 
         if #list ~= lastAll then
             lastAll = #list
-            allHeaderText.Text = string.format("Найдено: %d", #list)
+            allHeaderText.Text = string.format(L("Найдено: %d", "Found: %d"), #list)
         end
         if #favList ~= lastFav then
             lastFav = #favList
-            favHeaderText.Text = string.format("Избранное на земле: %d", #favList)
+            favHeaderText.Text = string.format(L("Избранное на земле: %d", "Favorites on ground: %d"), #favList)
             favEmpty.Visible = #favList == 0
         end
     end)
@@ -1247,6 +1696,20 @@ local function refresh()
         warn("[ohio] refresh: " .. tostring(err))
     end
 end
+
+addLangHook(function()
+    if lastAll >= 0 then
+        allHeaderText.Text = string.format(L("Найдено: %d", "Found: %d"), lastAll)
+    else
+        allHeaderText.Text = L("Найдено: 0", "Found: 0")
+    end
+    if lastFav >= 0 then
+        favHeaderText.Text = string.format(L("Избранное на земле: %d", "Favorites on ground: %d"), lastFav)
+    else
+        favHeaderText.Text = L("Избранное на земле: 0", "Favorites on ground: 0")
+    end
+    favEmpty.Text = tr("Сейчас ничего из списка на земле нет")
+end)
 
 ---------------------------------------------------------------------------
 -- авто-сбор избранного (цикл 4)
@@ -1880,6 +2343,7 @@ local function bankStep()
         if grabEntry(entry, true) then
             FS.stats.grabbed += 1
             print("[ohio] банк: забрал " .. entry.name)
+            notifyFavoritePickup(entry.name)
         else
             skipUntil[entry.model] = os.clock() + 8
         end
@@ -2038,6 +2502,7 @@ local function healthStep()
             if grabEntry(entry, true) then
                 FS.stats.grabbed += 1
                 print("[ohio] (низкий HP) забрал " .. entry.name)
+                notifyFavoritePickup(entry.name)
             else
                 skipUntil[entry.model] = os.clock() + 8
             end
@@ -2163,6 +2628,139 @@ local function favAvailable()
     return false
 end
 
+---------------------------------------------------------------------------
+-- Discord-вебхук: успешный подбор избранного предмета
+---------------------------------------------------------------------------
+
+-- Полный список оружия из категории Gun (v3items) + дополнительные «пушки»
+local GUN_NAMES = {
+    ["ak-47"] = true, ["ar-15"] = true, ["as val"] = true, ["aug"] = true, ["awp"] = true,
+    ["acid gun"] = true, ["barrett m107"] = true, ["blue paintball gun"] = true, ["deagle"] = true,
+    ["double barrel"] = true, ["dragunov"] = true, ["fn fal"] = true, ["fire extinguisher"] = true,
+    ["flamethrower"] = true, ["glock"] = true, ["glock 18"] = true, ["green paintball gun"] = true,
+    ["heart crossbow"] = true, ["m1 garand"] = true, ["m1911"] = true, ["m249 saw"] = true,
+    ["m4a1"] = true, ["mp7"] = true, ["minigun"] = true, ["mossberg"] = true, ["nuke launcher"] = true,
+    ["orange paintball gun"] = true, ["p90"] = true, ["pepper spray"] = true,
+    ["purple paintball gun"] = true, ["python"] = true, ["rpg"] = true, ["rpk"] = true,
+    ["raygun"] = true, ["red paintball gun"] = true, ["spas-12"] = true, ["saiga 12"] = true,
+    ["scar l"] = true, ["snowball launcher"] = true, ["stagecoach"] = true, ["taser gun"] = true,
+    ["tommy gun"] = true, ["usp 45"] = true, ["uzi"] = true,
+    -- вне категории Gun, но тоже оружие
+    ["money gun"] = true, ["gravity gun"] = true, ["sawn off"] = true,
+}
+
+-- Слова-подсказки для оружия (ловит скины/варианты вроде Diamond Glock)
+local GUN_WORDS = {
+    "gun", "rifle", "pistol", "shotgun", "smg", "rpg", "launcher", "taser",
+    "flamethrower", "minigun", "sniper", "revolver", "carbine", "crossbow",
+    "paintball", "deagle", "glock", "m1911", "m4a1", "ak-47", "ar-15", "fn fal",
+    "scar l", "saiga", "dragunov", "barrett", "mossberg", "spas-12", "m1 garand",
+    "sawn off", "double barrel", "raygun", "tommy", "uzi", "mp7", "mp5", "p90",
+    "aug", "awp", "as val", "rpk", "usp 45", "m249", "pepper spray", "snowball launcher",
+}
+
+-- Все камни/гемы (ювелирка): эмоджи 💎
+local GEM_WORDS = {
+    "amethyst", "emerald", "ruby", "sapphire", "topaz", "diamond",
+    "void gem", "dark matter gem", "pearl necklace", "gem", "crystal",
+}
+
+local function favoriteEmoji(name)
+    local n = norm(name)
+    local function has(s)
+        return n:find(s, 1, true) ~= nil
+    end
+    if has("scythe") then return "⛏️" end
+    if has("candy cane") then return "🍭" end
+    if has("balloon") then return "🎈" end
+    if has("kunai") then return "🗡️" end
+    if has("umbrella") then return "☂️" end
+    if has("rose") then return "🌹" end
+    if has("suitcase nuke") or has("nuke") then return "☢️" end
+    if has("airdrop") or has("airstrike") or has("santa signal") or has("signal") then return "🧨" end
+    if has("money printer") then return "🖨️" end
+    if has("crown") then return "👑" end
+    if has("cup") then return "🍷" end
+    if has("treasure map") then return "🗺️" end
+    if has("keycard") then return "💳" end
+    if has("rollie") then return "💍" end
+    if has("watch") and not has("night vision") then return "⌚" end
+    if has("key") then return "🔑" end
+    -- оружие проверяем до гемов, чтобы «Diamond Glock» был 🔫, а не 💎
+    if GUN_NAMES[n] then return "🔫" end
+    for _, g in ipairs(GUN_WORDS) do
+        if has(g) then return "🔫" end
+    end
+    for _, g in ipairs(GEM_WORDS) do
+        if has(g) then return "💎" end
+    end
+    if has("ring") then return "💍" end
+    return "❔"
+end
+
+local webhookBusy = false
+local webhookPending = nil
+
+local function dispatchWebhook(content)
+    if not cfg.webhook then return end
+    if not notifyUrlReady() then return end
+    if webhookBusy then
+        webhookPending = content
+        return
+    end
+    webhookBusy = true
+    task.spawn(function()
+        local HttpService = game:GetService("HttpService")
+        local function send(msg)
+            local payload = { content = msg }
+            if cfg.notifySecret and cfg.notifySecret ~= "" then
+                payload.secret = cfg.notifySecret
+            end
+            local body = HttpService:JSONEncode(payload)
+            local reqFn = request or http_request or syn_request
+            if type(reqFn) == "function" then
+                local ok, res = pcall(function()
+                    return reqFn({
+                        Url = cfg.webhookUrl, Method = "POST",
+                        Headers = { ["Content-Type"] = "application/json" },
+                        Body = body,
+                    })
+                end)
+                if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+                    return
+                end
+                warn("[ohio] webhook request fail: " .. tostring(res and res.StatusCode or res))
+                return
+            end
+            local ok, err = pcall(function()
+                HttpService:PostAsync(cfg.webhookUrl, body, Enum.HttpContentType.ApplicationJson)
+            end)
+            if not ok then
+                warn("[ohio] webhook: " .. tostring(err))
+            end
+        end
+        send(content)
+        task.wait(1)
+        while webhookPending do
+            local pending = webhookPending
+            webhookPending = nil
+            send(pending)
+            task.wait(1)
+        end
+        webhookBusy = false
+    end)
+end
+
+local function notifyFavoritePickup(itemName)
+    if not cfg.webhook then return end
+    local farmType = hopMode and "serverhop" or "default"
+    local content = string.format(
+        "🚨 %s detected! %s\n======================\n👤 Player: %s\n⌛ Time: <t:%d:R>\n🆔 JobID: %s\n🔄 Farm type: %s",
+        tostring(itemName), favoriteEmoji(itemName), LP.Name, os.time(), game.JobId, farmType
+    )
+    dispatchWebhook(content)
+end
+
 local function favStep()
     local list = collectFavorites()
     table.sort(list, function(a, b)
@@ -2172,6 +2770,7 @@ local function favStep()
         if (skipUntil[entry.model] or 0) <= os.clock() then
             if grabEntry(entry) then
                 FS.stats.grabbed += 1
+                notifyFavoritePickup(entry.name)
                 if not Fluent.Unloaded then
                     Fluent:Notify({
                         Title = "Забрал",
@@ -2288,9 +2887,10 @@ local function fetchHopCandidates()
     return out
 end
 
-local function pickHopServer()
+local function pickHopServer(minAwayMinutes)
     local now = os.time()
-    local minAway = math.max(0, cfg.hopMinAway or 10) * 60
+    local awayMin = tonumber(minAwayMinutes) or tonumber(cfg.hopMinAway) or 10
+    local minAway = math.max(0, awayMin) * 60
     for _, id in ipairs(fetchHopCandidates()) do
         local last = hopHistory[id]
         local black = hopBlacklist[id] or 0
@@ -2465,6 +3065,199 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------------------
+-- PlayerSpy: серверхоп по серверам и поиск заданных игроков
+---------------------------------------------------------------------------
+
+local function buildSpyLoaderLines()
+    local names = {}
+    for _, tg in ipairs(spyCfg.targets) do
+        table.insert(names, string.format("%q", tg.name))
+    end
+    local url = spyCfg.webhookUrl or cfg.webhookUrl or ""
+    local secret = spyCfg.notifySecret
+    if secret == nil then secret = cfg.notifySecret or "" end
+    return {
+        "getgenv().__OhioPlayerSpyConfig = {",
+        "  enabled = true, headless = true,",
+        "  players = {" .. table.concat(names, ", ") .. "},",
+        string.format("  intervalSeconds = %d, webhook = %s,",
+            math.floor(tonumber(spyCfg.interval) or 10), tostring(spyCfg.webhook == true)),
+        string.format("  minAwayMinutes = %d, retrySeconds = %d,",
+            math.floor(tonumber(spyCfg.minAwayMinutes) or tonumber(cfg.hopMinAway) or 10),
+            math.floor(tonumber(spyCfg.retrySeconds) or tonumber(cfg.hopRetry) or 20)),
+        string.format("  webhookUrl = %q, notifySecret = %q,",
+            tostring(url), tostring(secret)),
+        "}",
+        string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL),
+    }
+end
+
+local function queueLoadstringOnTeleport(text)
+    local fns, seen = {}, {}
+    local function add(fn)
+        if type(fn) == "function" and not seen[fn] then
+            seen[fn] = true
+            table.insert(fns, fn)
+        end
+    end
+    pcall(function() add(queue_on_teleport) end)
+    pcall(function() add(queueonteleport) end)
+    pcall(function() add(getgenv().queue_on_teleport) end)
+    pcall(function() add(getgenv().queueonteleport) end)
+    pcall(function()
+        if type(syn) == "table" then add(syn.queue_on_teleport) end
+    end)
+    for _, fn in ipairs(fns) do
+        local ok = pcall(fn, text)
+        if ok then return true end
+    end
+    return false
+end
+
+local function spyShouldRun()
+    return spyMode and not spyStop and not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH
+end
+
+local function spyWaitCharacter(timeout)
+    local deadline = os.clock() + (timeout or 20)
+    while spyShouldRun() and os.clock() < deadline do
+        local c = LP.Character
+        local hum = c and c:FindFirstChildOfClass("Humanoid")
+        if c and hum and hum.Health > 0 then return true end
+        task.wait(0.25)
+    end
+    return false
+end
+
+local function spyWebhookTarget()
+    local url = spyCfg.webhookUrl or cfg.webhookUrl
+    if type(url) ~= "string" or url == "" or url:find("YOUR-BOT-HOST", 1, true) then
+        return nil
+    end
+    local secret = spyCfg.notifySecret
+    if secret == nil then secret = cfg.notifySecret end
+    return url, secret
+end
+
+local function spySendWebhook(plr)
+    if not spyCfg.webhook then return false end
+    local url, secret = spyWebhookTarget()
+    if not url then
+        warn("[ohio] spy webhook: URL не задан (Notify URL)")
+        return false
+    end
+    local content = string.format(
+        "💢 %s detected!\n======================\n👤 BotName: %s\n🤡 UserName: %s\n🖥️ DisplayName: %s\n🎮 RobloxProfile: [%s](https://www.roblox.com/users/%d/profile)\n⌛ Time: <t:%d:R>\n🆔 JobID: %s",
+        plr.Name, LP.Name, plr.Name, plr.DisplayName, plr.Name, plr.UserId, os.time(), game.JobId
+    )
+    local reqFn = request or http_request or syn_request
+    if type(reqFn) ~= "function" then
+        warn("[ohio] spy webhook: request() недоступен")
+        return false
+    end
+    local payload = { content = content }
+    if type(secret) == "string" and secret ~= "" then
+        payload.secret = secret
+    end
+    local body = game:GetService("HttpService"):JSONEncode(payload)
+    local ok, res = pcall(function()
+        return reqFn({
+            Url = url, Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body,
+        })
+    end)
+    if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+        return true
+    end
+    warn("[ohio] spy webhook fail: " .. tostring(res and res.StatusCode or res))
+    return false
+end
+
+local function spyHopNext()
+    saveHopHistory()
+    local retry = math.max(5, tonumber(spyCfg.retrySeconds) or tonumber(cfg.hopRetry) or 20)
+    local minAway = tonumber(spyCfg.minAwayMinutes) or tonumber(cfg.hopMinAway) or 10
+    while spyShouldRun() do
+        local id = pickHopServer(minAway)
+        if id then
+            print("[ohio] spy hop -> " .. id)
+            local queued = queueLoadstringOnTeleport(table.concat(buildSpyLoaderLines(), "\n"))
+            if not queued then
+                print("[ohio] spy: queue_on_teleport недоступен — на новом сервере запусти конфиг+лоадстринг вручную")
+            end
+            local ok, err = pcall(function()
+                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, LP)
+            end)
+            if ok then
+                return true
+            end
+            warn("[ohio] spy hop fail: " .. tostring(err))
+            hopBlacklist[id] = os.clock() + 300
+        end
+        task.wait(retry)
+    end
+    return false
+end
+
+if spyMode then
+    task.spawn(function()
+        if #spyCfg.targets == 0 then
+            warn("[ohio] PlayerSpy: не указаны игроки (players)")
+            return
+        end
+        local names = {}
+        for _, tg in ipairs(spyCfg.targets) do table.insert(names, tg.name) end
+        print("[ohio] PlayerSpy: старт | цели: " .. table.concat(names, "; ")
+            .. " | интервал " .. tostring(spyCfg.interval) .. " c | webhook " .. tostring(spyCfg.webhook))
+
+        spyWaitCharacter(20)
+        if not spyShouldRun() then return end
+
+        -- ждём интервал на сервере, чтобы список игроков успел прогрузиться
+        local waitUntil = os.clock() + math.max(1, tonumber(spyCfg.interval) or 10)
+        while spyShouldRun() and os.clock() < waitUntil do
+            task.wait(0.25)
+        end
+        if not spyShouldRun() then return end
+
+        local found, foundKeys = {}, {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP then
+                local key = string.lower(plr.Name)
+                for _, tg in ipairs(spyCfg.targets) do
+                    if tg.key == key and not foundKeys[key] then
+                        foundKeys[key] = true
+                        table.insert(found, plr)
+                        break
+                    end
+                end
+            end
+        end
+
+        if #found > 0 then
+            spyStop = true
+            local namesFound = {}
+            for _, plr in ipairs(found) do table.insert(namesFound, plr.Name) end
+            print("[ohio] PlayerSpy: НАЙДЕНЫ " .. table.concat(namesFound, ", ")
+                .. " | JobID=" .. game.JobId .. " — поиск остановлен")
+            for i, plr in ipairs(found) do
+                print(string.format("[ohio] PlayerSpy: %s detected! DisplayName=%s UserId=%d Profile=https://www.roblox.com/users/%d/profile",
+                    plr.Name, plr.DisplayName, plr.UserId, plr.UserId))
+                if spyCfg.webhook then
+                    spySendWebhook(plr)
+                    if i < #found then task.wait(1) end
+                end
+            end
+            return
+        end
+
+        print("[ohio] PlayerSpy: заданных игроков нет — хоп на следующий сервер")
+        spyHopNext()
+    end)
+end
+
 task.spawn(function()
     print("[ohio] автофарм готов (вкл. — вкладка «АвтоФарм»)")
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
@@ -2616,8 +3409,12 @@ Tabs.Pickups:AddButton({
 
 local favPara = Tabs.Favorites:AddParagraph({
     Title = "Избранное",
-    Content = string.format("Следим за %d предметами — здесь только они. Интервал проверки — в «Настройках».", #FAVORITES),
+    Content = string.format(L(
+        "Следим за %d предметами — здесь только они. Интервал проверки — в «Настройках».",
+        "Tracking %d items — only they are shown here. Check interval is in Settings."), #FAVORITES),
 })
+-- содержимое обновляется динамически (refreshCatalogHeader), не трогаем статичным переводом
+table.remove(L10N.paragraphs)
 
 Tabs.Favorites:AddToggle("AutoFav", {
     Title = "Авто-сбор избранного",
@@ -2627,7 +3424,7 @@ Tabs.Favorites:AddToggle("AutoFav", {
         cfg.autoFav = state
         Fluent:Notify({
             Title = "Авто-сбор",
-            Content = state and string.format("включён, проверка каждые %s c", tostring(cfg.interval)) or "выключен",
+            Content = state and string.format(L("включён, проверка каждые %s c", "enabled, checking every %s s"), tostring(cfg.interval)) or tr("выключен"),
             Duration = 2,
         })
     end,
@@ -2686,7 +3483,7 @@ farmStatus.TextColor3 = Color3.fromRGB(225, 225, 235)
 farmStatus.TextXAlignment = Enum.TextXAlignment.Left
 farmStatus.TextYAlignment = Enum.TextYAlignment.Top
 farmStatus.TextWrapped = true
-farmStatus.Text = "АвтоФарм: выкл"
+farmStatus.Text = L("АвтоФарм: выкл", "AutoFarm: off")
 farmStatus.Parent = farmStatusFrame
 
 Tabs.AutoFarm:AddToggle("FarmMaster", {
@@ -2787,7 +3584,11 @@ Tabs.AutoFarm:AddButton({
             end
             table.clear(FS.skipFavForever)
         end
-        Fluent:Notify({ Title = "АвтоФарм", Content = string.format("Сброшено: имён %d, экземпляров %d", n, m), Duration = 2 })
+        Fluent:Notify({
+            Title = "АвтоФарм",
+            Content = string.format(L("Сброшено: имён %d, экземпляров %d", "Reset: %d names, %d instances"), n, m),
+            Duration = 2,
+        })
     end,
 })
 
@@ -2801,17 +3602,21 @@ task.spawn(function()
             exc += 1
         end
         local h = charHum()
+        local phaseText = cfg.farm and (healthLow() and L("лечение", "healing") or (FS.bank.phase or "—")) or "—"
         farmStatus.Text = table.concat({
-            cfg.farm and "АвтоФарм: ВКЛ" or "АвтоФарм: выкл",
+            cfg.farm and L("АвтоФарм: ВКЛ", "AutoFarm: ON") or L("АвтоФарм: выкл", "AutoFarm: off"),
             string.format(
-                "Забрано: %d | Сейфов: %d | Хранилищ: %d | Банк: %d | Покупок: %d | Пачек: %d",
+                L(
+                    "Забрано: %d | Сейфов: %d | Хранилищ: %d | Банк: %d | Покупок: %d | Пачек: %d",
+                    "Grabbed: %d | Safes: %d | Vaults: %d | Bank: %d | Purchases: %d | Bundles: %d"
+                ),
                 s.grabbed, s.safes, s.vaults, s.cash, s.buys, s.money or 0
             ),
             string.format(
-                "Исключений: %d | HP: %s | фаза: %s",
+                L("Исключений: %d | HP: %s | фаза: %s", "Exceptions: %d | HP: %s | phase: %s"),
                 exc,
                 h and string.format("%.0f/%.0f", h.Health, h.MaxHealth) or "—",
-                cfg.farm and (healthLow() and "лечение" or (FS.bank.phase or "—")) or "—"
+                phaseText
             ),
         }, "\n")
     end
@@ -2903,7 +3708,7 @@ Tabs.Teleports:AddButton({
         end
         if pos then
             TP.go(pos, { offset = 6, face = pos })
-            Fluent:Notify({ Title = "Телепорт", Content = "Дом (" .. (myZone and myZone.Name or "?") .. ")", Duration = 1.5 })
+            Fluent:Notify({ Title = "Телепорт", Content = L("Дом (", "Home (") .. (myZone and myZone.Name or "?") .. ")", Duration = 1.5 })
         else
             Fluent:Notify({ Title = "Телепорт", Content = "Свой участок не найден", Duration = 2 })
         end
@@ -3094,17 +3899,33 @@ local function favEnabledCount()
     return n
 end
 
-local catalogHeaderFrame, catalogHeaderText = makeHeader(900, "Загрузка каталога…")
+local catalogHeaderFrame, catalogHeaderText = makeHeader(900, tr("Загрузка каталога…"))
 catalogHeaderFrame.Parent = catalogParent
 
 local function refreshCatalogHeader()
-    catalogHeaderText.Text = string.format("Всего: %d • включено в избранное: %d", catalogTotal, favEnabledCount())
+    if catalogTotal > 0 then
+        catalogHeaderText.Text = string.format(
+            L("Всего: %d • включено в избранное: %d", "Total: %d • favorites enabled: %d"),
+            catalogTotal, favEnabledCount()
+        )
+    else
+        catalogHeaderText.Text = tr("Загрузка каталога…")
+    end
     if favPara and favPara.SetContent then
+        pcall(function() favPara:SetTitle(tr("Избранное")) end)
         pcall(function()
-            favPara:SetContent(string.format("Следим за %d предметами — здесь только они. Интервал проверки — в «Настройках».", favEnabledCount()))
+            favPara:SetContent(string.format(
+                L(
+                    "Следим за %d предметами — здесь только они. Интервал проверки — в «Настройках».",
+                    "Tracking %d items — only they are shown here. Check interval is in Settings."
+                ),
+                favEnabledCount()
+            ))
         end)
     end
 end
+
+addLangHook(refreshCatalogHeader)
 
 local function applyCatalogFilter()
     for _, row in pairs(catalogRows) do
@@ -3314,8 +4135,118 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------------------
+-- UI: Сервертаргет / ПлеерСпайп
+---------------------------------------------------------------------------
+
+Tabs.PlayerSpy:AddParagraph({
+    Title = "ПлеерСпайп",
+    Content = "Хоп по серверам и проверка игроков из списка. Если никого из указанных нет — следующий сервер. Если найден хотя бы один (при 2+ указанных — даже если остальных нет) — поиск останавливается, статус пишется в консоль и отправляется в вебхук (если включено).",
+})
+
+Tabs.PlayerSpy:AddInput("SpyPlayers", {
+    Title = "Имена игроков",
+    Description = "Ники через ; (например: a; b)",
+    Placeholder = "ник1; ник2",
+    Default = cfg.spyPlayers,
+    Finished = true,
+    Callback = function(value)
+        cfg.spyPlayers = tostring(value or "")
+    end,
+})
+
+Tabs.PlayerSpy:AddSlider("SpyInterval", {
+    Title = "Интервал между серверхопами (сек)",
+    Description = "Пауза на сервере перед проверкой игроков и хопом",
+    Min = 1,
+    Max = 120,
+    Default = cfg.spyInterval,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.spyInterval = value
+    end,
+})
+
+Tabs.PlayerSpy:AddToggle("SpyWebhook", {
+    Title = "Уведомлять на вебхук",
+    Description = "Отправлять сообщение в Discord при обнаружении игрока",
+    Default = cfg.spyWebhook,
+    Callback = function(state)
+        cfg.spyWebhook = state
+    end,
+})
+
+Tabs.PlayerSpy:AddButton({
+    Title = "Скопировать лоадстринг",
+    Description = "Конфиг + loadstring с GitHub — вставить в executor",
+    Callback = function()
+        local targets = parseSpyNames(cfg.spyPlayers or "")
+        if #targets == 0 then
+            Fluent:Notify({ Title = "ПлеерСпайп", Content = tr("Впиши хотя бы одного игрока"), Duration = 2 })
+            return
+        end
+        local names = {}
+        for _, tg in ipairs(targets) do
+            table.insert(names, string.format("%q", tg.name))
+        end
+        local lines = {
+            "getgenv().__OhioPlayerSpyConfig = {",
+            "  enabled = true, headless = true,",
+            "  players = {" .. table.concat(names, ", ") .. "},",
+            string.format("  intervalSeconds = %d, webhook = %s,",
+                math.floor(tonumber(cfg.spyInterval) or 10), tostring(cfg.spyWebhook == true)),
+            string.format("  minAwayMinutes = %d, retrySeconds = %d,",
+                math.floor(tonumber(cfg.hopMinAway) or 10), math.floor(tonumber(cfg.hopRetry) or 20)),
+            string.format("  webhookUrl = %q, notifySecret = %q,",
+                tostring(cfg.webhookUrl or ""), tostring(cfg.notifySecret or "")),
+            "}",
+            string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL),
+        }
+        local text = table.concat(lines, "\n")
+        local ok = false
+        pcall(function()
+            if type(setclipboard) == "function" then
+                setclipboard(text)
+                ok = true
+            end
+        end)
+        if not ok then
+            pcall(function()
+                writefile("ohio_spy_loader.luau", text)
+            end)
+            Fluent:Notify({
+                Title = "ПлеерСпайп",
+                Content = tr("Буфер недоступен — конфиг в ohio_spy_loader.luau (workspace)"),
+                Duration = 3,
+            })
+        else
+            Fluent:Notify({
+                Title = "ПлеерСпайп",
+                Content = tr("Лоадстринг скопирован в буфер"),
+                Duration = 2,
+            })
+        end
+        print("[ohio] spy-конфиг (" .. #text .. " байт): " .. text:sub(1, 120) .. "…")
+    end,
+})
+
+---------------------------------------------------------------------------
 -- UI: Настройки
 ---------------------------------------------------------------------------
+
+Tabs.Settings:AddDropdown("Language", {
+    Title = "Язык",
+    Description = "Язык интерфейса",
+    Options = { "Русский", "English" },
+    Default = (cfg.lang == "en") and "English" or "Русский",
+    Callback = function(v)
+        local nl = (v == "English") and "en" or "ru"
+        if nl == cfg.lang then return end
+        cfg.lang = nl
+        LOC.lang = nl
+        applyLanguage()
+        pcall(function() saveOhioConfig(true) end)
+    end,
+})
 
 Tabs.Settings:AddToggle("ShowWorld", {
     Title = "Названия в мире",
@@ -3365,6 +4296,13 @@ Tabs.Settings:AddSlider("MaxDist", {
     end,
 })
 
+local function updateAutoFavDesc(v)
+    local toggle = Options and Options.AutoFav
+    if toggle and toggle.SetDesc then
+        toggle:SetDesc(string.format(L("Каждые %s c искать и забирать (E)", "Search and grab every %s s (E)"), tostring(v)))
+    end
+end
+
 Tabs.Settings:AddSlider("FavInterval", {
     Title = "Интервал авто-сбора",
     Description = "Секунд между проверками избранного",
@@ -3374,16 +4312,48 @@ Tabs.Settings:AddSlider("FavInterval", {
     Rounding = 2,
     Callback = function(value)
         cfg.interval = value
-        local toggle = Options and Options.AutoFav
-        if toggle and toggle.SetDesc then
-            toggle:SetDesc(string.format("Каждые %s c искать и забирать (E)", tostring(value)))
-        end
+        updateAutoFavDesc(value)
     end,
 })
+
+addLangHook(function()
+    updateAutoFavDesc(cfg.interval or 1)
+end)
 
 ---------------------------------------------------------------------------
 -- Настройки: интерфейс, клавиша меню, сброс конфига
 ---------------------------------------------------------------------------
+
+Tabs.Settings:AddToggle("WebhookEnabled", {
+    Title = "Вебхук о подборе избранного",
+    Description = "Discord-сообщение при успешном подборе",
+    Default = cfg.webhook,
+    Callback = function(state)
+        cfg.webhook = state
+    end,
+})
+
+Tabs.Settings:AddInput("WebhookUrl", {
+    Title = "Notify URL",
+    Description = "Адрес бота (https://хост/notify) или Discord webhook",
+    Placeholder = "https://YOUR-BOT-HOST/notify",
+    Default = cfg.webhookUrl,
+    Finished = true,
+    Callback = function(value)
+        cfg.webhookUrl = tostring(value or "")
+    end,
+})
+
+Tabs.Settings:AddInput("NotifySecret", {
+    Title = "Notify secret",
+    Description = "Общий секрет с ботом (пусто — без проверки)",
+    Placeholder = "secret",
+    Default = cfg.notifySecret,
+    Finished = true,
+    Callback = function(value)
+        cfg.notifySecret = tostring(value or "")
+    end,
+})
 
 Tabs.Settings:AddButton({
     Title = "Сбросить конфиг",
@@ -3406,6 +4376,11 @@ Tabs.Settings:AddButton({
         cfg.hopMinAway = 10
         cfg.hopRetry = 20
         cfg.hpThreshold = 50
+        cfg.spyPlayers = ""
+        cfg.spyInterval = 10
+        cfg.spyWebhook = true
+        cfg.lang = "ru"
+        LOC.lang = "ru"
 
         table.clear(favSet)
         for _, nm in ipairs(FAVORITES) do
@@ -3442,6 +4417,11 @@ Tabs.Settings:AddButton({
         syncReset("HopFavSec", 13)
         syncReset("HopMinAway", 10)
         syncReset("HopRetry", 20)
+        syncReset("SpyPlayers", "")
+        syncReset("SpyInterval", 10)
+        syncReset("SpyWebhook", true)
+        syncReset("Language", "Русский")
+        applyLanguage()
 
         pcall(function() saveOhioConfig(true) end)
         Fluent:Notify({ Title = "Настройки", Content = "Конфиг сброшен к дефолту. Перезапусти скрипт для полного применения.", Duration = 3 })
@@ -3487,6 +4467,14 @@ Tabs.Settings:AddButton({
         syncLoad("HopFavSec", cfg.hopFavSec)
         syncLoad("HopMinAway", cfg.hopMinAway)
         syncLoad("HopRetry", cfg.hopRetry)
+        syncLoad("SpyPlayers", cfg.spyPlayers)
+        syncLoad("SpyInterval", cfg.spyInterval)
+        syncLoad("SpyWebhook", cfg.spyWebhook)
+        syncLoad("WebhookEnabled", cfg.webhook)
+        syncLoad("WebhookUrl", cfg.webhookUrl)
+        syncLoad("NotifySecret", cfg.notifySecret)
+        syncLoad("Language", (cfg.lang == "en") and "English" or "Русский")
+        applyLanguage()
         Fluent:Notify({ Title = "Настройки", Content = "Конфиг загружен. Перезапусти скрипт для полного применения каталога.", Duration = 3 })
     end,
 })
@@ -3521,6 +4509,13 @@ do
     syncOpt("HopFavSec", src.hopFavSec)
     syncOpt("HopMinAway", src.hopMinAway)
     syncOpt("HopRetry", src.hopRetry)
+    syncOpt("SpyPlayers", src.spyPlayers)
+    syncOpt("SpyInterval", src.spyInterval)
+    syncOpt("SpyWebhook", src.spyWebhook)
+    syncOpt("WebhookEnabled", src.webhook)
+    syncOpt("WebhookUrl", src.webhookUrl)
+    syncOpt("NotifySecret", src.notifySecret)
+    syncOpt("Language", (src.lang == "en") and "English" or "Русский")
 end
 
 ---------------------------------------------------------------------------
@@ -3559,6 +4554,7 @@ onCleanup(function()
     pcall(function() Fluent:Destroy() end)
 end)
 
+applyLanguage()
 Window:SelectTab(1)
 
 Fluent:Notify({
