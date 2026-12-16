@@ -7,9 +7,16 @@ local RunService = game:GetService("RunService")
 
 local LP = Players.LocalPlayer
 
+-- после queue_on_teleport скрипт может стартовать ДО прогрузки карты: ждём workspace.Game
 if not workspace:FindFirstChild("Game") then
-    warn("[ohio] нет workspace.Game — это не та игра?")
-    return
+    local waitDeadline = os.clock() + 45
+    while not workspace:FindFirstChild("Game") and os.clock() < waitDeadline do
+        task.wait(0.25)
+    end
+    if not workspace:FindFirstChild("Game") then
+        warn("[ohio] нет workspace.Game — это не та игра?")
+        return
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -676,6 +683,18 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
             end,
         })
         registerElement(el, props)
+        -- живое сохранение текста: не ждём потери фокуса/Enter
+        if el and el.input then
+            pcall(function()
+                el.input:GetPropertyChangedSignal("Text"):Connect(function()
+                    local txt = tostring(el.input.Text or "")
+                    if entry.Value ~= txt then
+                        entry.Value = txt
+                        if props.Callback then props.Callback(txt) end
+                    end
+                end)
+            end)
+        end
         function entry:SetValue(v)
             self.Value = tostring(v or "")
             if el then pcall(function() el:Set(self.Value) end) end
@@ -995,7 +1014,33 @@ local function pushConfigToBot(txt)
     end)
 end
 
+-- подтянуть актуальный текст из полей ввода UI (даже если фокус ещё в поле)
+local function pullTextInputsFromUI()
+    local W = getgenv().__OhioPickups
+    local rw = W and W._rayWin
+    local controls = rw and rw.controls
+    if type(controls) ~= "table" then return end
+    local function readInput(flag)
+        local c = controls[flag]
+        if not c then return nil end
+        if c.input and c.input.Text ~= nil then
+            return tostring(c.input.Text)
+        end
+        if c.value ~= nil then
+            return tostring(c.value)
+        end
+        return nil
+    end
+    local v = readInput("WebhookUrl")
+    if v ~= nil then cfg.webhookUrl = v end
+    v = readInput("NotifySecret")
+    if v ~= nil then cfg.notifySecret = v end
+    v = readInput("SpyPlayers")
+    if v ~= nil then cfg.spyPlayers = v end
+end
+
 local function saveOhioConfig(force)
+    pullTextInputsFromUI()
     local data = { cfg = {} }
     for k, v in pairs(cfg) do
         if k ~= "farm" then -- мастер-тумблер не персистим: фарм стартует выключенным
@@ -1066,9 +1111,9 @@ local function loadOhioConfig()
             end
         end
     end
-    -- миграция: старый прямой вебхук/локальный адрес -> плейсхолдер публичного адреса бота
-    if type(cfg.webhookUrl) == "string"
-        and (cfg.webhookUrl:find("discord.com/api/webhooks", 1, true) or cfg.webhookUrl:find("127.0.0.1:8765", 1, true)) then
+    -- Notify URL больше не мигрируем: сохраняем ровно то, что ввёл пользователь
+    -- (поддерживаются и Discord webhook, и адрес бота на хосте).
+    if type(cfg.webhookUrl) ~= "string" then
         cfg.webhookUrl = "https://YOUR-BOT-HOST/notify"
     end
     cfg.lang = normalizeLang(cfg.lang)
@@ -3148,7 +3193,7 @@ local function spySendWebhook(plr)
         return false
     end
     local content = string.format(
-        "💢 %s detected!\n======================\n👤 BotName: %s\n🤡 UserName: %s\n🖥️ DisplayName: %s\n🎮 RobloxProfile: [%s](https://www.roblox.com/users/%d/profile)\n⌛ Time: <t:%d:R>\n🆔 JobID: %s",
+        "💢 Target detected!\n======================\n👤 Bot UserName: %s\n🤡 Target UserName: %s\n🖥️ Target DisplayName: %s\n🎮Target RobloxProfile: [%s](https://www.roblox.com/users/%d/profile)\n⌛ Time: <t:%d:R>\n🆔 JobID: %s",
         plr.Name, LP.Name, plr.Name, plr.DisplayName, plr.Name, plr.UserId, os.time(), game.JobId
     )
     local reqFn = request or http_request or syn_request
@@ -3168,10 +3213,12 @@ local function spySendWebhook(plr)
             Body = body,
         })
     end)
-    if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+    local code = ok and res and tonumber(res.StatusCode) or nil
+    if code == 200 or code == 204 or (ok and res and res.Success == true and code == nil) then
+        print("[ohio] spy webhook отправлен: " .. tostring(plr.Name) .. " (HTTP " .. tostring(code) .. ")")
         return true
     end
-    warn("[ohio] spy webhook fail: " .. tostring(res and res.StatusCode or res))
+    warn("[ohio] spy webhook fail: HTTP " .. tostring(code) .. " " .. tostring(ok and (res and res.Body) or res))
     return false
 end
 
@@ -3212,10 +3259,15 @@ if spyMode then
         print("[ohio] PlayerSpy: старт | цели: " .. table.concat(names, "; ")
             .. " | интервал " .. tostring(spyCfg.interval) .. " c | webhook " .. tostring(spyCfg.webhook))
 
-        spyWaitCharacter(20)
+        -- ждём прогрузку игры, персонажа и интервал, чтобы список игроков успел заполниться
+        local loadDeadline = os.clock() + 30
+        while spyShouldRun() and os.clock() < loadDeadline and not game:IsLoaded() do
+            task.wait(0.25)
+        end
+        if not spyShouldRun() then return end
+        spyWaitCharacter(30)
         if not spyShouldRun() then return end
 
-        -- ждём интервал на сервере, чтобы список игроков успел прогрузиться
         local waitUntil = os.clock() + math.max(1, tonumber(spyCfg.interval) or 10)
         while spyShouldRun() and os.clock() < waitUntil do
             task.wait(0.25)
