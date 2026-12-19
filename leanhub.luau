@@ -1,4 +1,4 @@
--- LeanHub (Ohio). | МОНЛИТ: названия пикапов + телепорт + избранное + АвтоФарм
+-- LeanHub (Ohio). | Pickup names + teleport + favorites + AutoFarm
 -- (банк / сейфы / избранное / система здоровья) + модуль покупок.
 -- Настоящее имя пикапа берётся из атрибута itemName.
 
@@ -135,7 +135,7 @@ local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/script
 -- Локализация (русский / английский)
 ---------------------------------------------------------------------------
 
-local LOC = { lang = "ru" }
+local LOC = { lang = "en" }
 
 -- словарь: русская строка (ключ) -> английский перевод
 local EN = {
@@ -299,7 +299,13 @@ local EN = {
 
     -- приветствие
     ["Ohio · Пикапы + АвтоФарм"] = "Ohio · Pickups + AutoFarm",
-    ["Монолит загружен. АвтоФарм — вкладка «АвтоФарм»."] = "Monolith loaded. AutoFarm is in the \"AutoFarm\" tab.",
+    ["Скрипт загружен."] = "Loaded.",
+
+    -- ServerHop Christmas
+    ["Одноцикловый проход: банк → сейфы → избранное на N секунд → Christmas-режим (если включён) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается."] = "Single-cycle pass: bank → safes → favorites for N seconds → Christmas mode (if enabled) → hop to a server not visited for ≥10 minutes. The button below copies the GitHub loadstring + config; the UI is not loaded on the new server.",
+    ["Ломать подарки, выполнять квесты Christmas Event и собирать награды на каждом сервере"] = "Break presents, complete Christmas Event quests and collect rewards on each server",
+    ["Время Christmas (сек)"] = "Christmas time (sec)",
+    ["Сколько максимум секунд в проходе выполнять Christmas-действия"] = "Max seconds per pass to perform Christmas actions",
 }
 
 local function tr(s)
@@ -318,8 +324,8 @@ end
 
 local function normalizeLang(v)
     v = string.lower(tostring(v or ""))
-    if v == "en" or v == "english" or v == "английский" then return "en" end
-    return "ru"
+    if v == "ru" or v == "russian" or v == "русский" then return "ru" end
+    return "en"
 end
 
 -- заранее читаем язык из конфига, чтобы окно/вкладки создались сразу на нужном языке
@@ -941,7 +947,6 @@ end
 
 local Window = Fluent:CreateWindow({
     Title = "LeanHub",
-    SubTitle = "Пикапы · АвтоФарм",
     TabWidth = 150,
     Size = UDim2.fromOffset(640, 500),
     Acrylic = true,
@@ -958,12 +963,6 @@ Tabs.ServerHop = Window:AddTab({ Title = "АвтоФарм ServerHop", Icon = "r
 Tabs.AllItems = Window:AddTab({ Title = "Все предметы", Icon = "grid" })
 Window:CreateSection({ name = "Телепорт" })
 Tabs.Teleports = Window:AddTab({ Title = "Телепорты", Icon = "map-pin" })
-Window:CreateSection({ name = "ПВП" })
-Tabs.PvP = Window:AddTab({ Title = "ПвП", Icon = "swords" })
-Window:CreateSection({ name = "Игрок" })
-Tabs.Player = Window:AddTab({ Title = "Игрок", Icon = "user" })
-Window:CreateSection({ name = "ESP" })
-Tabs.ESP = Window:AddTab({ Title = "ESP", Icon = "eye" })
 Window:CreateSection({ name = "Сервертаргет" })
 Tabs.PlayerSpy = Window:AddTab({ Title = "ПлеерСпайп", Icon = "crosshair" })
 Window:CreateSection({ name = "Christmas Event" })
@@ -1006,7 +1005,7 @@ local cfg = {
     hopMinAway = 10,    -- минимум минут отсутствия на сервере для хопа
     hopRetry = 20,      -- пауза поиска сервера (сек)
     hpThreshold = 50,   -- % HP, при котором уходим лечиться
-    lang = "ru",        -- язык интерфейса: "ru" / "en"
+    lang = "en",        -- язык интерфейса: "en" / "ru"
     spyPlayers = "",    -- ПлеерСпайп: ники через ;
     spyInterval = 10,   -- ПлеерСпайп: интервал между серверхопами (сек)
     spyWebhook = true,  -- ПлеерСпайп: уведомлять на вебхук
@@ -6115,25 +6114,6 @@ Tabs.ServerHop:AddButton({
 })
 
 ---------------------------------------------------------------------------
--- UI: ПвП / Игрок / ESP (пока пустые)
----------------------------------------------------------------------------
-
-Tabs.PvP:AddParagraph({
-    Title = "ПвП",
-    Content = "Пусто — заполним позже.",
-})
-
-Tabs.Player:AddParagraph({
-    Title = "Игрок",
-    Content = "Пусто — заполним позже.",
-})
-
-Tabs.ESP:AddParagraph({
-    Title = "ESP",
-    Content = "Пусто — заполним позже.",
-})
-
----------------------------------------------------------------------------
 -- UI: Все предметы (каталог с чекбоксами и превью)
 ---------------------------------------------------------------------------
 
@@ -8102,8 +8082,8 @@ Tabs.Settings:AddButton({
         cfg.coreEnabled = true
         XMAS_TEMP_FAV.gems = false
         XMAS_TEMP_FAV.rings = false
-        cfg.lang = "ru"
-        LOC.lang = "ru"
+        cfg.lang = "en"
+        LOC.lang = "en"
 
         table.clear(favSet)
         for _, nm in ipairs(FAVORITES) do
@@ -8153,7 +8133,7 @@ Tabs.Settings:AddButton({
         syncReset("ChristmasMode", false)
         syncReset("MinGingerbread", 100)
         syncReset("CoreEnabled", true)
-        syncReset("Language", "Русский")
+        syncReset("Language", "English")
         do
             local mg = Options and Options.MinGingerbread
             if mg and mg.SetVisible then
@@ -8329,8 +8309,8 @@ applyLanguage()
 Window:SelectTab(1)
 
 Fluent:Notify({
-    Title = "Ohio · Пикапы + АвтоФарм",
-    Content = "Монолит загружен. АвтоФарм — вкладка «АвтоФарм».",
+    Title = "LeanHub",
+    Content = "Скрипт загружен. АвтоФарм — вкладка «АвтоФарм».",
     Duration = 5,
 })
 
