@@ -1002,6 +1002,7 @@ local cfg = {
     webhookUrl = "https://YOUR-BOT-HOST/notify", -- адрес бота на хосте (или обычный Discord webhook URL)
     notifySecret = "",  -- общий секрет с ботом (если задан на хосте)
     hopFavSec = 13,     -- секунд поиска избранного в hop-цикле
+    hopChristmasSec = 20, -- секунд выполнения Christmas-действий в hop-цикле
     hopMinAway = 10,    -- минимум минут отсутствия на сервере для хопа
     hopRetry = 20,      -- пауза поиска сервера (сек)
     hpThreshold = 50,   -- % HP, при котором уходим лечиться
@@ -1322,6 +1323,15 @@ local function applyHopConfig(t)
     if t.money ~= nil then cfg.farmCash = t.money == true end
     if t.favorites ~= nil then cfg.autoFav = t.favorites == true end
     if t.useBoxes ~= nil then cfg.autoUseBoxes = t.useBoxes == true end
+    if t.christmas ~= nil then
+        cfg.christmasMode = t.christmas == true
+    elseif t.christmasMode ~= nil then
+        cfg.christmasMode = t.christmasMode == true
+    end
+    cfg.hopChristmasSec = tonumber(t.christmasSeconds) or tonumber(t.christmasSec) or cfg.hopChristmasSec
+    if t.minGingerbread ~= nil then
+        cfg.minGingerbread = tonumber(t.minGingerbread) or cfg.minGingerbread
+    end
     cfg.hopFavSec = tonumber(t.favSeconds) or cfg.hopFavSec
     cfg.hopMinAway = tonumber(t.minAwayMinutes) or cfg.hopMinAway
     cfg.hopRetry = tonumber(t.retrySeconds) or cfg.hopRetry
@@ -3204,7 +3214,7 @@ task.spawn(function()
 
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
         local ok, err = pcall(function()
-            if not cfg.farm or hopMode or spyMode then return end
+            if not cfg.farm or spyMode or (hopMode and not cfg.christmasMode) then return end
             local ents = getEntities()
             local folder = ents and ents:FindFirstChild("CashBundle")
             if not folder then return end
@@ -4935,6 +4945,46 @@ local function hopFavoritesPhase()
 end
 
 task.spawn(function()
+    -- Christmas-фаза для ServerHop: ломает подарки и выполняет доступные
+    -- рождественские квесты на текущем сервере перед хопом.
+    -- (внутри task.spawn, чтобы не тратить лишний local-регистр main-чанка)
+    local function hopChristmasPhase()
+        if not cfg.christmasMode then return end
+        if christmasAutoTick then pcall(christmasAutoTick) end
+        local budget = math.max(1, tonumber(cfg.hopChristmasSec) or 20)
+        local deadline = os.clock() + budget
+        local idleCount = 0
+        while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
+            and os.clock() < deadline do
+            if dead() then
+                task.wait(1)
+            elseif healthLow() then
+                healthStep()
+                task.wait(0.5)
+            elseif not christmasIdleStep then
+                task.wait(0.1)
+            else
+                local ok, did = pcall(christmasIdleStep)
+                if not ok then
+                    warn("[LeanHub] hop christmas: " .. tostring(did))
+                    break
+                end
+                if did then
+                    idleCount = 0
+                    task.wait(0.05)
+                else
+                    idleCount += 1
+                    if (playerPos() - HEAL_POS).Magnitude > 10 then
+                        TP.go(HEAL_POS, { up = 0 })
+                    end
+                    task.wait(0.3)
+                    if idleCount >= 4 then break end
+                end
+            end
+        end
+        if christmasAutoTick then pcall(christmasAutoTick) end
+    end
+
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
         if not hopMode then
             task.wait(0.5)
@@ -4961,6 +5011,10 @@ task.spawn(function()
         if cfg.farmSafe then hopSafesPhase() end
         print("[LeanHub] hop-цикл: избранное на " .. tostring(cfg.hopFavSec) .. " c")
         hopFavoritesPhase()
+        if cfg.christmasMode then
+            print("[LeanHub] hop-цикл: Christmas " .. tostring(cfg.hopChristmasSec or 20) .. " c")
+            hopChristmasPhase()
+        end
         print("[LeanHub] hop-цикл: прыжок на новый сервер")
         doServerHop()
         task.wait(2)
@@ -5560,6 +5614,10 @@ Tabs.AutoFarm:AddToggle("ChristmasMode", {
         if mg and mg.SetVisible then
             pcall(function() mg:SetVisible(state == true) end)
         end
+        local hopToggle = Options and Options.HopChristmas
+        if hopToggle and hopToggle.Value ~= state and hopToggle.SetValue then
+            pcall(function() hopToggle:SetValue(state == true) end)
+        end
     end,
 })
 
@@ -5887,11 +5945,12 @@ local hopUi = {
     safes = cfg.farmSafe,
     money = cfg.farmCash,
     favorites = cfg.autoFav,
+    christmas = cfg.christmasMode,
 }
 
 Tabs.ServerHop:AddParagraph({
     Title = "АвтоФарм ServerHop",
-    Content = "Одноцикловый проход: банк → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается.",
+    Content = "Одноцикловый проход: банк → сейфы → избранное на N секунд → Christmas-режим (если включён) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается.",
 })
 
 Tabs.ServerHop:AddToggle("HopBank", {
@@ -5931,6 +5990,32 @@ Tabs.ServerHop:AddToggle("HopFavorites", {
     Callback = function(state)
         hopUi.favorites = state
         cfg.autoFav = state
+    end,
+})
+
+Tabs.ServerHop:AddToggle("HopChristmas", {
+    Title = "Рождественский режим",
+    Description = "Ломать подарки, выполнять квесты Christmas Event и собирать награды на каждом сервере",
+    Default = hopUi.christmas,
+    Callback = function(state)
+        hopUi.christmas = state
+        cfg.christmasMode = state
+        local amToggle = Options and Options.ChristmasMode
+        if amToggle and amToggle.Value ~= state and amToggle.SetValue then
+            pcall(function() amToggle:SetValue(state == true) end)
+        end
+    end,
+})
+
+Tabs.ServerHop:AddSlider("HopChristmasSec", {
+    Title = "Время Christmas (сек)",
+    Description = "Сколько максимум секунд в проходе выполнять Christmas-действия",
+    Min = 5,
+    Max = 120,
+    Default = cfg.hopChristmasSec or 20,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.hopChristmasSec = value
     end,
 })
 
@@ -5987,13 +6072,16 @@ local function buildHopCopyText()
         "getgenv().__OhioServerHopConfig = {",
         "  enabled = true, headless = true,",
         string.format(
-            "  bank = %s, safes = %s, money = %s, favorites = %s, useBoxes = %s,",
+            "  bank = %s, safes = %s, money = %s, favorites = %s, useBoxes = %s, christmas = %s,",
             tostring(hopUi.bank == true), tostring(hopUi.safes == true),
-            tostring(hopUi.money == true), tostring(hopUi.favorites == true), tostring(cfg.autoUseBoxes == true)
+            tostring(hopUi.money == true), tostring(hopUi.favorites == true), tostring(cfg.autoUseBoxes == true),
+            tostring(cfg.christmasMode == true)
         ),
         string.format(
-            "  favSeconds = %d, minAwayMinutes = %d, retrySeconds = %d,",
-            math.floor(cfg.hopFavSec or 13), math.floor(cfg.hopMinAway or 10), math.floor(cfg.hopRetry or 20)
+            "  favSeconds = %d, christmasSeconds = %d, minGingerbread = %d, minAwayMinutes = %d, retrySeconds = %d,",
+            math.floor(cfg.hopFavSec or 13), math.floor(cfg.hopChristmasSec or 20),
+            math.floor(tonumber(cfg.minGingerbread) or 0),
+            math.floor(cfg.hopMinAway or 10), math.floor(cfg.hopRetry or 20)
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
@@ -7323,6 +7411,10 @@ end
 local function christmasAnyOtherCyclePending()
     if stopped or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return true end
     if dead() or healthLow() then return true end
+    if christmasIdleQuestPending() then return true end
+    -- В ServerHop фазы (банк → сейфы → избранное → Christmas) идут по очереди,
+    -- поэтому внутри Christmas-фазы не нужно прерываться на уже пройденные циклы.
+    if hopMode then return false end
     if FS.hasActionableKeycardDoor and FS.hasActionableKeycardDoor() then return true end
     if cfg.independentFavorites and FS.serviceUrgentFavorites then
         for _, entry in ipairs(collectFavorites(true)) do
@@ -7337,7 +7429,6 @@ local function christmasAnyOtherCyclePending()
     end
     if cfg.autoFav and favAvailable() then return true end
     if cfg.autoBlowShip and FS.shipAutoAvailable and FS.shipAutoAvailable() then return true end
-    if christmasIdleQuestPending() then return true end
     return false
 end
 
@@ -7539,21 +7630,20 @@ christmasIdleStep = function()
 end
 
 -- авто-сбор выполненных квестов + синхронизация временных избранных
-if not UI_HEADLESS_BOOT then
-    task.spawn(function()
-        while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH and not Fluent.Unloaded do
-            task.wait(0.5)
-            if cfg.christmasMode then
-                pcall(function()
-                    christmasGetQuests(true)
-                    christmasCollectClaimable(false)
-                end)
-            else
-                christmasClearTempFav()
-            end
+-- (работает и в headless ServerHop/PlayerSpy при включённом Christmas Mode)
+task.spawn(function()
+    while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH and not Fluent.Unloaded do
+        task.wait(0.5)
+        if cfg.christmasMode then
+            pcall(function()
+                christmasGetQuests(true)
+                christmasCollectClaimable(false)
+            end)
+        else
+            christmasClearTempFav()
         end
-    end)
-end
+    end
+end)
 
 Window.GetChristmasQuests = parseChristmasQuests
 Window.CollectChristmasQuests = function()
@@ -7935,6 +8025,7 @@ Tabs.Settings:AddButton({
         cfg.autoUseBoxes = false
         cfg.minGingerbread = 100
         cfg.hopFavSec = 13
+        cfg.hopChristmasSec = 20
         cfg.hopMinAway = 10
         cfg.hopRetry = 20
         cfg.hpThreshold = 50
@@ -7986,6 +8077,8 @@ Tabs.Settings:AddButton({
         syncReset("MinCash", 500)
         syncReset("FarmHP", 50)
         syncReset("HopFavSec", 13)
+        syncReset("HopChristmas", false)
+        syncReset("HopChristmasSec", 20)
         syncReset("HopMinAway", 10)
         syncReset("HopRetry", 20)
         syncReset("SpyPlayers", "")
@@ -8050,6 +8143,8 @@ Tabs.Settings:AddButton({
         syncLoad("MinCash", cfg.minCash)
         syncLoad("FarmHP", cfg.hpThreshold)
         syncLoad("HopFavSec", cfg.hopFavSec)
+        syncLoad("HopChristmas", cfg.christmasMode)
+        syncLoad("HopChristmasSec", cfg.hopChristmasSec)
         syncLoad("HopMinAway", cfg.hopMinAway)
         syncLoad("HopRetry", cfg.hopRetry)
         syncLoad("SpyPlayers", cfg.spyPlayers)
@@ -8106,6 +8201,8 @@ do
     syncOpt("MinCash", src.minCash)
     syncOpt("FarmHP", src.hpThreshold)
     syncOpt("HopFavSec", src.hopFavSec)
+    syncOpt("HopChristmas", src.christmasMode)
+    syncOpt("HopChristmasSec", src.hopChristmasSec)
     syncOpt("HopMinAway", src.hopMinAway)
     syncOpt("HopRetry", src.hopRetry)
     syncOpt("SpyPlayers", src.spyPlayers)
