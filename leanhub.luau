@@ -6729,6 +6729,7 @@ local XMAS_AUTO = {
     quests = nil,
     collectNext = {},     -- [slot] = os.clock(), антиспам Collect
     caseNext = 0,
+    caseBuyNext = 0,
     furnNext = 0,
     furnSig = nil,
     furnStall = 0,
@@ -6945,6 +6946,67 @@ local function christmasCasesStep(q)
         task.wait(0.4)
     end
     christmasGetQuests(true)
+    return true
+end
+
+-- Авто-покупка и открытие Christmas Case за 10 000 пряников (🍪):
+-- проверяет текущий баланс gingerbread; если >= 10000 — покупает 1 кейс
+-- (buyCases "Christmas") и сразу открывает (openCase "Christmas").
+XMAS_AUTO.buyChristmasCaseStep = function()
+    if not cfg.christmasMode then return false end
+    if stopped or dead() then return false end
+    local now = os.clock()
+    if now < (XMAS_AUTO.caseBuyNext or 0) then return false end
+
+    local function openChristmasCase()
+        local lastErr
+        for attempt = 1, 5 do
+            task.wait(attempt == 1 and 0.35 or 0.2)
+            local o, opened, info = pcall(function()
+                return Signal.InvokeServer("openCase", "Christmas")
+            end)
+            if o and opened then
+                local skin = type(info) == "table" and info.skinName or nil
+                print("[LeanHub] Christmas case: открыт" .. (skin and (" — " .. tostring(skin)) or ""))
+                return true
+            end
+            lastErr = o and tostring(opened) or tostring(opened)
+        end
+        warn("[LeanHub] Christmas case: openCase fail: " .. tostring(lastErr))
+        return false
+    end
+
+    -- купленный, но ещё не открытый кейс (если openCase не прошёл сразу)
+    if XMAS_AUTO.pendingChristmasCase then
+        if openChristmasCase() then
+            XMAS_AUTO.pendingChristmasCase = false
+        end
+        XMAS_AUTO.caseBuyNext = os.clock() + 0.7
+        return true
+    end
+
+    local gingerbread = tonumber(LP:GetAttribute("gingerbread")) or 0
+    if gingerbread < 10000 then return false end
+
+    local ok, bought, extra = pcall(function()
+        return Signal.InvokeServer("buyCases", "Christmas", 1)
+    end)
+    if not (ok and bought) then
+        if ok and extra == 0 then
+            warn("[LeanHub] Christmas case: лимит покупок исчерпан")
+            XMAS_AUTO.caseBuyNext = now + 300
+        else
+            warn("[LeanHub] Christmas case: покупка не удалась "
+                .. tostring(ok and ("res=" .. tostring(bought) .. " extra=" .. tostring(extra)) or bought))
+            XMAS_AUTO.caseBuyNext = now + 5
+        end
+        return false
+    end
+    XMAS_AUTO.caseBuyNext = os.clock() + 0.7
+    print(string.format("[LeanHub] Christmas case: куплен за 10000 🍪 (осталось %s)",
+        tostring(tonumber(LP:GetAttribute("gingerbread")) or "?")))
+
+    XMAS_AUTO.pendingChristmasCase = not openChristmasCase()
     return true
 end
 
@@ -7638,6 +7700,9 @@ task.spawn(function()
             pcall(function()
                 christmasGetQuests(true)
                 christmasCollectClaimable(false)
+                if XMAS_AUTO.buyChristmasCaseStep then
+                    XMAS_AUTO.buyChristmasCaseStep()
+                end
             end)
         else
             christmasClearTempFav()
