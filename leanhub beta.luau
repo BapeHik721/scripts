@@ -129,7 +129,7 @@ local function norm(s)
 end
 
 -- ссылка на этот файл в GitHub (для копируемых лоадстрингов)
-local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub.luau"
+local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub beta.luau"
 
 ---------------------------------------------------------------------------
 -- Локализация (русский / английский)
@@ -309,6 +309,9 @@ local EN = {
     ["Выход при встрече админа"] = "Exit on staff encounter",
     ["Если в игре есть игрок из стаффа группы — отправить вебхук и выйти из игры"] = "If a group staff member is in the server — send a webhook and leave the game",
     ["Вебхук для тредов (только Discord)"] = "Thread webhook (Discord only)",
+    ["Покупка Gem Cabinet"] = "Buy Gem Cabinet",
+    ["К витрине Gem Cabinet в магазине мебели (FurnitureOnSale)"] = "To the Gem Cabinet display in the furniture store (FurnitureOnSale)",
+    ["Gem Cabinet не найден"] = "Gem Cabinet not found",
     ["Отдельный Discord-вебхук (https://discord.com/api/webhooks/...) — сообщения уходят в треды по thread_id; если пусто — используется обычный вебхук"] = "Separate Discord webhook (https://discord.com/api/webhooks/...) — messages are routed to threads via thread_id; if empty, the normal webhook is used",
     ["Stealth-режим (антидетект)"] = "Stealth mode (anti-detection)",
     ["Случайные задержки и человекоподобный темп действий, чтобы снижать риск срабатывания античита"] = "Randomized human-like delays to reduce anti-cheat detection risk",
@@ -1035,6 +1038,7 @@ local cfg = {
     threadWebhookUrl = "", -- отдельный Discord webhook для отправки сообщений в треды по thread_id
     exitOnStaff = false, -- выход из игры + вебхук при встрече игрока из стаффа группы
     stealthMode = true, -- антидетект: случайные задержки вместо ровных интервалов
+    stealthFarm = true, -- скрытный автофарм: действия под картой под целью или из сейф-зоны
     jumpEnabled = true, -- авто-прыжок при посадке: если персонаж сел — сразу встаёт
     -- Discord ID ролей и тредов (пусто = не использовать; задаются во вкладке «Вебхуки»)
     roleBoxes = "",
@@ -1108,6 +1112,98 @@ FS.shipAuto = FS.shipAuto or { ship = nil, thrown = 0, done = nil, cooldown = 0 
 FS.jewelrySkip = FS.jewelrySkip or setmetatable({}, { __mode = "k" })
 FS.jewelryBlown = FS.jewelryBlown or setmetatable({}, { __mode = "k" })
 FS.jewelryRubble = FS.jewelryRubble or { last = nil, tries = 0 }
+
+---------------------------------------------------------------------------
+-- DEBUG LOG: постоянный файл ohio_debug.log (только дописывается, не чистится)
+-- Каждая строка: [дата время] [аккаунт(UserId)] [job8] [TAG] сообщение
+---------------------------------------------------------------------------
+do
+    local DEBUG_LOG_FILE = "ohio_debug.log"
+    local accountTag = tostring(LP.Name) .. "(" .. tostring(LP.UserId) .. ")"
+    local jobTag = string.sub(tostring(game.JobId or ""), 1, 8)
+    local HttpService = game:GetService("HttpService")
+
+    local function encodeVal(v)
+        local t = type(v)
+        if t == "string" then return v end
+        if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+        if t == "table" then
+            local ok, enc = pcall(function() return HttpService:JSONEncode(v) end)
+            if ok and type(enc) == "string" then return enc end
+        end
+        local ok, s = pcall(tostring, v)
+        return ok and s or ("<" .. t .. ">")
+    end
+
+    function FS.dbg(tag, ...)
+        local parts = {}
+        local n = select("#", ...)
+        for i = 1, n do
+            parts[#parts + 1] = encodeVal(select(i, ...))
+        end
+        local line = string.format("[%s] [%s] [%s] [%s] %s\n",
+            os.date("%Y-%m-%d %H:%M:%S"), accountTag, jobTag, tostring(tag or "INFO"), table.concat(parts, " "))
+        pcall(function() appendfile(DEBUG_LOG_FILE, line) end)
+        return line
+    end
+
+    function FS.dbgMoney()
+        local ok, m = pcall(function()
+            local rsLocal = game:GetService("ReplicatedStorage")
+            local st = require(rsLocal.devv).load("state")
+            return st and st.data and st.data.money
+        end)
+        return ok and m ~= nil and tostring(m) or "?"
+    end
+
+    function FS.dbgPos()
+        local c = LP.Character
+        local h = c and c:FindFirstChild("HumanoidRootPart")
+        if not h then return "nochar" end
+        return string.format("%.1f,%.1f,%.1f", h.Position.X, h.Position.Y, h.Position.Z)
+    end
+
+    function FS.dbgHP()
+        local c = LP.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        if not h then return "?" end
+        return string.format("%.0f/%.0f", h.Health, h.MaxHealth)
+    end
+
+    function FS.dbgContext()
+        return "money=" .. FS.dbgMoney()
+            .. " gb=" .. tostring(LP:GetAttribute("gingerbread"))
+            .. " bankCash=" .. tostring(LP:GetAttribute("bankCash"))
+            .. " hp=" .. FS.dbgHP()
+            .. " pos=" .. FS.dbgPos()
+    end
+
+    function FS.dbgInvSummary()
+        local ok, invMod = pcall(function()
+            local rsLocal = game:GetService("ReplicatedStorage")
+            return require(rsLocal.devv).load("v3item").inventory
+        end)
+        if not ok or type(invMod) ~= "table" or type(invMod.items) ~= "table" then return "inv=?" end
+        local list = {}
+        for g, it in pairs(invMod.items) do
+            local ammo = ""
+            pcall(function()
+                if it.ammoManager and it.ammoManager.ammo ~= nil then ammo = "[" .. tostring(it.ammoManager.ammo) .. "]" end
+            end)
+            list[#list + 1] = tostring(it.name or "?") .. ammo .. (it.equipped and "*" or "")
+        end
+        table.sort(list)
+        return "inv=" .. table.concat(list, ",")
+    end
+
+    FS.dbgLogFile = DEBUG_LOG_FILE
+    FS.dbg("SESSION", "START",
+        "account=" .. accountTag,
+        "display=" .. tostring(LP.DisplayName),
+        "place=" .. tostring(game.PlaceId),
+        "job=" .. tostring(game.JobId),
+        "ctx=" .. FS.dbgContext())
+end
 
 -- включённые предметы каталога (persist): синхронизируем с favSet
 if FS.userFavs then
@@ -1342,6 +1438,13 @@ local function loadOhioConfig()
     cfg.lang = normalizeLang(cfg.lang)
     LOC.lang = cfg.lang
     print("[LeanHub] конфиг загружен из workspace")
+    if FS and FS.dbg then
+        FS.dbg("CONFIG", "loaded", "lang=", tostring(cfg.lang), "stealthFarm=", tostring(cfg.stealthFarm),
+            "christmasMode=", tostring(cfg.christmasMode), "farmBank=", tostring(cfg.farmBank),
+            "farmJewelry=", tostring(cfg.farmJewelry), "farmSafe=", tostring(cfg.farmSafe),
+            "farmCash=", tostring(cfg.farmCash), "autoFav=", tostring(cfg.autoFav),
+            "autoBlowShip=", tostring(cfg.autoBlowShip))
+    end
 end
 
 loadOhioConfig()
@@ -1560,6 +1663,36 @@ end
 
 genv.__OhioPickups = Window
 
+-- Анти-АФК: сразу при инжекте отключаем стандартные Idled-соединения и
+-- эмулируем клик при Idled, чтобы Roblox не кикнул за бездействие
+do
+    local antiAfkConn
+    if getconnections then
+        pcall(function()
+            for _, c in ipairs(getconnections(LP.Idled)) do
+                pcall(function() c:Disable() end)
+                pcall(function() c:Disconnect() end)
+            end
+        end)
+    end
+    antiAfkConn = LP.Idled:Connect(function()
+        if FS and FS.dbg then
+            FS.dbg("ANTIAFK", "Idled triggered -> virtual click")
+        end
+        pcall(function()
+            local VIM = game:GetService("VirtualInputManager")
+            VIM:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+            task.wait(0.05)
+            VIM:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+        end)
+    end)
+    onCleanup(function()
+        pcall(function()
+            if antiAfkConn then antiAfkConn:Disconnect() end
+        end)
+    end)
+end
+
 -- Авто-вставание: если персонаж сел (стул/лавка/транспорт/кресло) — сразу прыгаем,
 -- чтобы перестать сидеть (проверяем каждый кадр)
 task.spawn(function()
@@ -1612,6 +1745,9 @@ local TP = {}
 
 function TP.go(pos, opts)
     opts = opts or {}
+    if FS.stealth and FS.stealth.isPinned() then
+        FS.stealth.unpin()
+    end
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not (char and hrp) then return false end
@@ -1648,6 +1784,91 @@ end
 
 local function teleportTo(pos, offset)
     return TP.go(pos, { offset = offset or 4.5 })
+end
+
+-- Скрытный автофарм: персонаж прячется под картой прямо под целью (или сидит в
+-- сейф-зоне HEAL_POS) и удерживается там, чтобы другие игроки его почти не видели.
+-- Удержание через Heartbeat (Anchored игра сбрасывает, а CFrame каждый кадр держит).
+do
+    local S = {
+        pinCF = nil,
+        conn = nil,
+        depth = 5,
+    }
+
+    function S.isEnabled()
+        return cfg.stealthFarm ~= false
+    end
+
+    function S.pin(cf)
+        S.pinCF = cf
+        if not S.conn then
+            S.conn = RunService.Heartbeat:Connect(function()
+                local target = S.pinCF
+                if not target then return end
+                local c = LP.Character
+                local h = c and c:FindFirstChild("HumanoidRootPart")
+                if h then
+                    h.AssemblyLinearVelocity = Vector3.zero
+                    h.AssemblyAngularVelocity = Vector3.zero
+                    h.CFrame = target
+                end
+            end)
+        end
+    end
+
+    function S.unpin()
+        S.pinCF = nil
+        if S.conn then
+            S.conn:Disconnect()
+            S.conn = nil
+        end
+    end
+
+    function S.hideAt(pos, depth)
+        if not pos then return nil end
+        local d = depth or S.depth
+        local cf = CFrame.new(pos.X, pos.Y - d, pos.Z)
+        local c = LP.Character
+        if c then
+            pcall(function() c:PivotTo(cf) end)
+            local h = c:FindFirstChild("HumanoidRootPart")
+            if h then
+                h.AssemblyLinearVelocity = Vector3.zero
+                h.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+        S.pin(cf)
+        return cf
+    end
+
+    function S.safeZone()
+        S.unpin()
+        local c = LP.Character
+        if not c then return end
+        local h = c:FindFirstChild("HumanoidRootPart")
+        if not h then return end
+        if (h.Position - HEAL_POS).Magnitude > 8 then
+            pcall(function() c:PivotTo(CFrame.new(HEAL_POS)) end)
+            h.AssemblyLinearVelocity = Vector3.zero
+            h.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+
+    function S.isPinned()
+        return S.pinCF ~= nil
+    end
+
+    function S.isAtSafeZone()
+        local c = LP.Character
+        local h = c and c:FindFirstChild("HumanoidRootPart")
+        return h ~= nil and (h.Position - HEAL_POS).Magnitude <= 12
+    end
+
+    FS.stealth = S
+    onCleanup(function()
+        S.unpin()
+    end)
 end
 
 local function nameColor(entry)
@@ -2045,15 +2266,33 @@ local function grabEntry(entry, force)
                 task.wait(0.1)
             end
         end
+        FS.dbg("GRAB", "OK", "item=", entry.name, "model=", tostring(entry.model.Name),
+            "force=", tostring(force), "ctx=", FS.dbgContext())
         return true
     end
 
     local okPos, pos = pcall(function()
         return entry.model:GetPivot().Position
     end)
-    if not okPos or not pos then return false end
+    if not okPos or not pos then
+        FS.dbg("GRAB", "FAIL no pivot", "item=", entry.name, "model=", tostring(entry.model.Name))
+        return false
+    end
+    FS.dbg("GRAB", "start", "item=", entry.name, "model=", tostring(entry.model.Name),
+        "pos=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
+        "force=", tostring(force), "ctx=", FS.dbgContext(), FS.dbgInvSummary())
 
-    if cfg.autoTeleport or force then
+    if FS.stealth and FS.stealth.isEnabled() then
+        FS.stealth.hideAt(pos, 5)
+        task.wait(0.55)
+        char = LP.Character
+        hum = char and char:FindFirstChildOfClass("Humanoid")
+        hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and hrp and hum.Health > 0) then
+            FS.stealth.unpin()
+            return false
+        end
+    elseif cfg.autoTeleport or force then
         teleportTo(pos, 3.2)
         task.wait(0.25)
         char = LP.Character
@@ -2063,16 +2302,26 @@ local function grabEntry(entry, force)
     end
 
     local prompt = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
-    if not prompt then return false end
+    if not prompt then
+        FS.dbg("GRAB", "FAIL no prompt", "item=", entry.name, "model=", tostring(entry.model.Name), "ctx=", FS.dbgContext())
+        return false
+    end
 
     local okDist, dist = pcall(function()
         return (entry.model:GetPivot().Position - hrp.Position).Magnitude
     end)
-    if not okDist or not dist then return false end
+    if not okDist or not dist then
+        FS.dbg("GRAB", "FAIL distance calc", "item=", entry.name, "ctx=", FS.dbgContext())
+        return false
+    end
 
     local maxDist = prompt.MaxActivationDistance
     if maxDist <= 0 then maxDist = 8 end
-    if dist > maxDist + 0.5 then return false end
+    if dist > maxDist + 0.5 then
+        FS.dbg("GRAB", "FAIL too far", "item=", entry.name, "dist=", string.format("%.1f", dist),
+            "maxDist=", tostring(maxDist), "ctx=", FS.dbgContext())
+        return false
+    end
 
     -- спамим E до 5 секунд: предмет либо подберётся, либо этот экземпляр
     -- находится в недоступной локации — тогда больше его не трогаем вообще
@@ -2094,6 +2343,10 @@ local function grabEntry(entry, force)
     local backoff = math.min(120, 15 * (2 ^ math.min(fails - 1, 3)))
     skipUntil[entry.model] = os.clock() + backoff
     print(string.format("[LeanHub] не подобрался за 5 c — повторю через %d c: %s", backoff, entry.name))
+    FS.dbg("GRAB", "FAIL timeout", "item=", entry.name, "model=", tostring(entry.model.Name),
+        "dist=", string.format("%.1f", dist), "maxDist=", tostring(maxDist),
+        "promptEn=", tostring(prompt.Enabled), "fails=", fails, "retryIn=", backoff,
+        "ctx=", FS.dbgContext())
     return false
 end
 
@@ -2348,16 +2601,25 @@ do
         end
         local origCF = hrp.CFrame
 
-        -- телепорт к стойке аренды (Sign) перед вызовом rentHouse
-        TP.go(standPos, { offset = 3, face = standPos, up = 0.8 })
-        task.wait(0.35)
+        -- скрытно: под картой под стойкой аренды (Sign) перед вызовом rentHouse
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(standPos, 5)
+            task.wait(0.5)
+        else
+            TP.go(standPos, { offset = 3, face = standPos, up = 0.8 })
+            task.wait(0.35)
+        end
         if stopped or dead() then
-            pcall(function()
-                local c2 = LP.Character
-                if c2 == char and c2 and c2.Parent then
-                    c2:PivotTo(origCF)
-                end
-            end)
+            if FS.stealth and FS.stealth.isEnabled() then
+                FS.stealth.safeZone()
+            else
+                pcall(function()
+                    local c2 = LP.Character
+                    if c2 == char and c2 and c2.Parent then
+                        c2:PivotTo(origCF)
+                    end
+                end)
+            end
             return false
         end
 
@@ -2366,20 +2628,26 @@ do
         end)
         task.wait(0.2)
 
-        -- возвращаемся обратно туда, откуда телепортировались
-        pcall(function()
-            local c2 = LP.Character
-            local h2 = c2 and c2:FindFirstChild("HumanoidRootPart")
-            if c2 == char and c2 and c2.Parent and h2 then
-                c2:PivotTo(origCF)
-                h2.AssemblyLinearVelocity = Vector3.zero
-            end
-        end)
+        -- возвращаемся в сейф-зону (или обратно туда, откуда телепортировались)
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.safeZone()
+        else
+            pcall(function()
+                local c2 = LP.Character
+                local h2 = c2 and c2:FindFirstChild("HumanoidRootPart")
+                if c2 == char and c2 and c2.Parent and h2 then
+                    c2:PivotTo(origCF)
+                    h2.AssemblyLinearVelocity = Vector3.zero
+                end
+            end)
+        end
 
         if ok and res then
             syncClientHouse(zone)
             FS.houseRentCd = 0
             print(string.format("[LeanHub] дом арендован: %s ($%d)", zone.Name, RENT_COST))
+            FS.dbg("HOUSE_RENT", "rented", "zone=", tostring(zone.Name), "cost=", RENT_COST,
+                "ctx=", FS.dbgContext())
             pcall(function()
                 if not Fluent.Unloaded then
                     Fluent:Notify({ Title = "Дом", Content = "Арендован " .. zone.Name .. " (-$" .. RENT_COST .. ")", Duration = 2.5 })
@@ -2388,6 +2656,8 @@ do
             return true
         end
         print("[LeanHub] не удалось арендовать дом (" .. tostring(zone.Name) .. "): " .. tostring(res))
+        FS.dbg("HOUSE_RENT", "FAILED", "zone=", tostring(zone.Name), "res=", tostring(res),
+            "ctx=", FS.dbgContext())
         FS.houseRentCd = os.clock() + 8
         return false
     end
@@ -2461,6 +2731,8 @@ function Buyer.ensure(itemName, want)
         return false, "buy busy"
     end
     Buyer.busy = true
+    FS.dbg("BUYER", "start", "item=", tostring(itemName), "want=", tostring(want),
+        "owned=", tostring(countOwned(itemName)), "ctx=", FS.dbgContext(), FS.dbgInvSummary())
 
     local ok, res = pcall(function()
         local bought = 0
@@ -2499,12 +2771,21 @@ function Buyer.ensure(itemName, want)
 
         -- (0,3,5) строго перед витриной
         local dispPos = disp:GetPivot().Position
-        local flat = Vector3.new(dispPos.X - r0.Position.X, 0, dispPos.Z - r0.Position.Z)
-        local dir = flat.Magnitude > 0.5 and flat.Unit or Vector3.new(0, 0, 1)
-        TP.go(Vector3.new(dispPos.X - dir.X * 5, dispPos.Y + 2.8, dispPos.Z - dir.Z * 5), {
-            face = Vector3.new(dispPos.X, dispPos.Y + 2.8, dispPos.Z),
-        })
-        task.wait(0.4)
+        FS.dbg("BUYER", "display", "item=", tostring(itemName), "cost=", tostring(cost),
+            "disp=", string.format("%.1f,%.1f,%.1f", dispPos.X, dispPos.Y, dispPos.Z),
+            "ctx=", FS.dbgContext())
+        if FS.stealth and FS.stealth.isEnabled() then
+            -- скрытно: под картой прямо под витриной (сервер принимает покупку с 5-6 студов)
+            FS.stealth.hideAt(dispPos, 5)
+            task.wait(0.55)
+        else
+            local flat = Vector3.new(dispPos.X - r0.Position.X, 0, dispPos.Z - r0.Position.Z)
+            local dir = flat.Magnitude > 0.5 and flat.Unit or Vector3.new(0, 0, 1)
+            TP.go(Vector3.new(dispPos.X - dir.X * 5, dispPos.Y + 2.8, dispPos.Z - dir.Z * 5), {
+                face = Vector3.new(dispPos.X, dispPos.Y + 2.8, dispPos.Z),
+            })
+            task.wait(0.4)
+        end
 
         -- сам предмет, если ещё не куплен
         if countOwned(itemName) == 0 then
@@ -2515,14 +2796,21 @@ function Buyer.ensure(itemName, want)
             if rok and r1 == true then
                 bought += 1
                 FS.stats.buys += 1
+                FS.dbg("BUYER", "attemptPurchase ok", "item=", tostring(itemName),
+                    "moneyBefore=", tostring(before), "moneyAfter=", FS.dbgMoney())
                 task.wait(0.5)
             elseif before - money() >= cost then
                 -- деньги списались, а ответ странный — считаем купленным
                 bought += 1
                 FS.stats.buys += 1
+                FS.dbg("BUYER", "attemptPurchase weird reply but money deducted", "item=", tostring(itemName),
+                    "reply=", tostring(r1), "moneyBefore=", tostring(before), "moneyAfter=", FS.dbgMoney())
                 task.wait(0.5)
             else
                 fails += 1
+                FS.dbg("BUYER", "attemptPurchase FAILED", "item=", tostring(itemName),
+                    "ok=", tostring(rok), "reply=", tostring(r1),
+                    "moneyBefore=", tostring(before), "moneyAfter=", FS.dbgMoney())
                 task.wait(0.4)
             end
         end
@@ -2538,6 +2826,8 @@ function Buyer.ensure(itemName, want)
                 bought += 1
                 fails = 0
                 FS.stats.buys += 1
+                FS.dbg("BUYER", "attemptPurchaseAmmo ok", "item=", tostring(itemName),
+                    "guid=", tostring(guid), "bought=", bought, "money=", FS.dbgMoney())
                 pcall(function()
                     local it = guid and inv.get(guid)
                     if it and it.ammoManager then
@@ -2547,6 +2837,9 @@ function Buyer.ensure(itemName, want)
                 task.wait(0.3)
             else
                 fails += 1
+                FS.dbg("BUYER", "attemptPurchaseAmmo FAILED", "item=", tostring(itemName),
+                    "ok=", tostring(rok), "reply=", tostring(r2), "fails=", fails,
+                    "bought=", bought, "money=", FS.dbgMoney())
                 task.wait(0.3)
             end
         end
@@ -2555,10 +2848,17 @@ function Buyer.ensure(itemName, want)
     end)
 
     Buyer.busy = false
+    if FS.stealth and FS.stealth.isEnabled() then
+        FS.stealth.safeZone()
+    end
     if not ok then
         warn("[LeanHub] buyer: " .. tostring(res))
+        FS.dbg("BUYER", "ERROR", "item=", tostring(itemName), "err=", tostring(res), "ctx=", FS.dbgContext())
         return false, tostring(res)
     end
+    FS.dbg("BUYER", "done", "item=", tostring(itemName), "want=", tostring(want),
+        "pcallOk=", tostring(ok), "result=", tostring(res),
+        "owned=", tostring(countOwned(itemName)), "ctx=", FS.dbgContext(), FS.dbgInvSummary())
     return res
 end
 
@@ -2664,9 +2964,17 @@ end
 -- Бросок TNT по математике клиента Throwable/ParabolicBeamHandler
 local function throwTNTAt(target)
     local it = getTntItem()
-    if not it then return false end
+    if not it then
+        FS.dbg("TNT", "throw aborted: no TNT in inventory cache", "target=",
+            string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
+            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+        return false
+    end
     local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    if not r then return false end
+    if not r then
+        FS.dbg("TNT", "throw aborted: no character root", "ctx=", FS.dbgContext())
+        return false
+    end
 
     local hand = LP.Character:FindFirstChild("RightHand")
     local origin = hand and hand.Position or (r.Position + Vector3.new(0, -1, 0))
@@ -2675,21 +2983,61 @@ local function throwTNTAt(target)
     local delta = origin - target
     local d = math.clamp(delta.Magnitude, 0, THROW_DIST)
     local t = d / THROW_DIST * 0.5
-    if t <= 0.01 then return false end
+    if t <= 0.01 then
+        FS.dbg("TNT", "throw aborted: distance too small", "d=", d, "ctx=", FS.dbgContext())
+        return false
+    end
 
     local land = -(delta.Unit * d) + origin
     local vel = (land - origin - grav * 0.5 * t * t) / t
 
+    local ammoBefore = "?"
+    pcall(function() ammoBefore = tostring(it.ammoManager and it.ammoManager.ammo) end)
+
+    -- экипируем TNT через инвентарь (клиентский equip + сервер) и ждём кадр
+    local eqOk = false
     pcall(function()
-        Signal.FireServer("equip", it.guid)
+        inv.setEquipped(it.guid)
+        eqOk = true
     end)
-    pcall(function()
-        it.ammoManager:UseAmmo(1)
-    end)
-    local ok = pcall(function()
-        Signal.FireServer("throwItem", it.guid, vel, land)
-    end)
-    print(string.format("[LeanHub] TNT брошен (d=%.0f), money=%d", d, money()))
+    pcall(function() Signal.FireServer("equip", it.guid) end)
+    task.wait(0.1)
+
+    local used = false
+    pcall(function() used = it.ammoManager:UseAmmo(1) end)
+    if not used then
+        -- авто-фикс: кэш патронов мог рассинхронизироваться — просим сервер переслать инвентарь
+        FS.dbg("TNT", "UseAmmo failed, refreshing inventory", "guid=", tostring(it.guid),
+            "ammoBefore=", ammoBefore, "ctx=", FS.dbgContext())
+        pcall(function() Signal.FireServer("updateInventory") end)
+        task.wait(0.35)
+        local it2 = getTntItem()
+        if it2 then
+            it = it2
+            pcall(function() used = it.ammoManager:UseAmmo(1) end)
+            FS.dbg("TNT", "after inventory refresh", "found=", tostring(it.name),
+                "ammo=", tostring(it.ammoManager and it.ammoManager.ammo), "used=", tostring(used))
+        end
+    end
+
+    local ok = false
+    if used then
+        ok = pcall(function()
+            Signal.FireServer("throwItem", it.guid, vel, land)
+        end)
+    end
+    local ammoAfter = "?"
+    pcall(function() ammoAfter = tostring(it.ammoManager and it.ammoManager.ammo) end)
+    FS.dbg("TNT", "throw", "ok=", tostring(ok), "used=", tostring(used), "guid=", tostring(it.guid),
+        "ammo=", ammoBefore .. "->" .. ammoAfter, "eq=", tostring(eqOk),
+        "d=", string.format("%.1f", d), "origin=", string.format("%.1f,%.1f,%.1f", origin.X, origin.Y, origin.Z),
+        "target=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
+        "ctx=", FS.dbgContext())
+    if ok then
+        print(string.format("[LeanHub] TNT брошен (d=%.0f), money=%d", d, money()))
+    else
+        print(string.format("[LeanHub] TNT НЕ брошен (d=%.0f, used=%s)", d, tostring(used)))
+    end
     task.wait(FS.jitter(0.32, 0.2))
     return ok
 end
@@ -2711,6 +3059,7 @@ local function crackVaultDoor(door, maxTries)
         end
 
         if not ensureTNT() then
+            FS.dbg("BANK_VAULT", "no TNT after ensureTNT — wait", "try=", tries, "ctx=", FS.dbgContext())
             task.wait(2)
             continue
         end
@@ -2720,7 +3069,15 @@ local function crackVaultDoor(door, maxTries)
 
         local prompt = door:FindFirstChildWhichIsA("ProximityPrompt", true)
         if prompt and prompt.Enabled then
-            TP.go(pos, { offset = 6 })
+            if FS.stealth and FS.stealth.isEnabled() then
+                FS.stealth.hideAt(pos, 5)
+                task.wait(0.55)
+            else
+                TP.go(pos, { offset = 6 })
+            end
+            FS.dbg("BANK_VAULT", "prompt try", "try=", tries,
+                "door=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
+                "ctx=", FS.dbgContext(), FS.dbgInvSummary())
             firePrompt(prompt)
             -- не прерываем ожидание по healthLow: взрыв TNT сам снимает 20 HP,
             -- а дверь может открыться в том же/следующем кадре
@@ -2728,29 +3085,42 @@ local function crackVaultDoor(door, maxTries)
                 return door.Parent == nil
             end, 12, 0.5) then
                 FS.stats.vaults += 1
+                FS.dbg("BANK_VAULT", "OPENED by prompt", "try=", tries, "ctx=", FS.dbgContext())
                 return true
             end
         end
 
         -- запасной путь: бросок TNT в дверь
         if not alive() then return false end
-        TP.go(pos, { offset = 12 })
-        -- TNT только после 0.5 с после ТП; удерживаем позицию, чтобы персонаж не съехал
-        local holdUntil = os.clock() + 0.5
-        while os.clock() < holdUntil and not stopped do
+        if FS.stealth and FS.stealth.isEnabled() then
+            -- скрытно: под картой под дверью, TNT летит в дверь
+            FS.stealth.hideAt(pos, 14)
+            task.wait(0.5)
+        else
             TP.go(pos, { offset = 12 })
-            task.wait(0.05)
+            -- TNT только после 0.5 с после ТП; удерживаем позицию, чтобы персонаж не съехал
+            local holdUntil = os.clock() + 0.5
+            while os.clock() < holdUntil and not stopped do
+                TP.go(pos, { offset = 12 })
+                task.wait(0.05)
+            end
         end
         if stopped or dead() or healthLow() then return false end
+        FS.dbg("BANK_VAULT", "TNT try", "try=", tries,
+            "door=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
+            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
         throwTNTAt(pos)
         -- ждём исчезновения двери даже при просевшем HP (взрыв TNT мог задеть игрока)
         if waitFor(function()
             return door.Parent == nil
         end, 10, 0.5) then
             FS.stats.vaults += 1
+            FS.dbg("BANK_VAULT", "OPENED by TNT", "try=", tries, "ctx=", FS.dbgContext())
             return true
         end
     end
+    FS.dbg("BANK_VAULT", "FAILED all tries", "maxTries=", maxTries,
+        "doorStill=", tostring(door.Parent ~= nil), "ctx=", FS.dbgContext())
     return door.Parent == nil
 end
 
@@ -2806,8 +3176,12 @@ local function bankStep()
     local door = bankDoor()
     if door then
         FS.bank.phase = "vault"
+        FS.dbg("BANK", "vault detected", "doorPos=", tostring(pivotPos(door)),
+            "bankCashAttr=", tostring(LP:GetAttribute("bankCash")),
+            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
         if not ensureTNT() then
             print("[LeanHub] банк: нет TNT — не могу открыть хранилище")
+            FS.dbg("BANK", "no TNT — cannot crack vault", "ctx=", FS.dbgContext(), FS.dbgInvSummary())
             FS.cooldown.bank = os.clock() + 15
             return
         end
@@ -2816,6 +3190,8 @@ local function bankStep()
         if not opened and door.Parent ~= nil then
             FS.cooldown.bank = os.clock() + 20
         end
+        FS.dbg("BANK", "vault crack result", "opened=", tostring(opened),
+            "doorStill=", tostring(door.Parent ~= nil), "ctx=", FS.dbgContext())
         FS.bank.phase = "loot"
         return
     end
@@ -2829,11 +3205,22 @@ local function bankStep()
         if prompt and prompt.Enabled then
             local pos = pivotPos(main) or pivotPos(cash)
             if pos and alive() then
-                TP.go(pos, { offset = 5 })
-                task.wait(0.25) -- дать персонажу осесть: сервер иначе отклоняет нажатие
+                if FS.stealth and FS.stealth.isEnabled() then
+                    FS.stealth.hideAt(pos, 6)
+                    task.wait(0.55)
+                else
+                    TP.go(pos, { offset = 5 })
+                    task.wait(0.25) -- дать персонажу осесть: сервер иначе отклоняет нажатие
+                end
                 local lastBc = tonumber(LP:GetAttribute("bankCash")) or -1
+                local startBc = lastBc
                 local noProgress = 0
+                local stealthFallback = false
                 local deadline = os.clock() + 25
+                FS.dbg("BANK_CASH", "start", "bankCash=", tostring(lastBc),
+                    "money=", FS.dbgMoney(),
+                    "pos=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
+                    "ctx=", FS.dbgContext())
                 while os.clock() < deadline and not stopped and alive() and not healthLow() do
                     if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then return end
                     local curCash = bankCash()
@@ -2851,6 +3238,9 @@ local function bankStep()
                     if bcRaw2 ~= nil and bcAfter ~= nil then
                         if lastBc >= 0 and bcAfter < lastBc then
                             noProgress = 0
+                            FS.dbg("BANK_CASH", "stolen", "before=", lastBc, "after=", bcAfter,
+                                "amount=", lastBc - bcAfter, "money=", FS.dbgMoney(),
+                                "ctx=", FS.dbgContext())
                         elseif lastBc >= 0 and bcAfter == lastBc then
                             noProgress += 1
                         end
@@ -2859,10 +3249,25 @@ local function bankStep()
                     else
                         noProgress += 1
                     end
+                    -- если сервер не отдаёт деньги из-под карты — временно встаём у кассы
+                    if noProgress >= 2 and not stealthFallback and FS.stealth and FS.stealth.isEnabled()
+                        and bankCash() ~= nil then
+                        stealthFallback = true
+                        print("[LeanHub] банк: под картой сервер не отдаёт кассу — встаю у кассы")
+                        FS.dbg("BANK_CASH", "auto-fix: stealth rejected, visible fallback",
+                            "bankCash=", tostring(lastBc), "ctx=", FS.dbgContext())
+                        TP.go(pos, { offset = 5 })
+                        task.wait(0.3)
+                        noProgress = 0
+                    end
                     if noProgress >= 4 then break end
                 end
                 local bcRaw = LP:GetAttribute("bankCash")
                 local bc = tonumber(bcRaw)
+                FS.dbg("BANK_CASH", "finish", "start=", tostring(startBc), "end=", tostring(bcRaw),
+                    "stolenTotal=", (startBc >= 0 and bc ~= nil) and tostring(startBc - bc) or "?",
+                    "fallback=", tostring(stealthFallback), "money=", FS.dbgMoney(),
+                    "ctx=", FS.dbgContext())
                 if (bcRaw ~= nil and bc ~= nil and bc <= 0) or bankCash() == nil then
                     FS.bank.phase = "vault"
                     FS.bank.presses = 0
@@ -2880,6 +3285,11 @@ local function bankStep()
         else
             -- промпта нет / выключен — считаем безуспешные тики
             FS.bank.presses += 1
+            if FS.bank.presses == 1 or FS.bank.presses > 10 then
+                FS.dbg("BANK_CASH", "prompt missing/disabled", "presses=", FS.bank.presses,
+                    "prompt=", tostring(prompt ~= nil), "promptEn=", tostring(prompt and prompt.Enabled),
+                    "ctx=", FS.dbgContext())
+            end
             if FS.bank.presses > 10 then
                 FS.cooldown.bank = os.clock() + 20
                 FS.bank.presses = 0
@@ -2903,8 +3313,10 @@ local function bankStep()
         if grabEntry(entry, true) then
             FS.stats.grabbed += 1
             print("[LeanHub] банк: забрал " .. entry.name)
+            FS.dbg("BANK_LOOT", "grabbed", "item=", entry.name, "ctx=", FS.dbgContext())
             notifyFavoritePickup(entry.name)
         else
+            FS.dbg("BANK_LOOT", "grab FAILED", "item=", entry.name, "ctx=", FS.dbgContext())
             skipUntil[entry.model] = math.max(skipUntil[entry.model] or 0, os.clock() + 8)
         end
         return
@@ -2961,14 +3373,33 @@ local function safeStep()
 
     local entry = candidates[1]
     if not alive() then return end
+    FS.safeFailCount = FS.safeFailCount or setmetatable({}, { __mode = "k" })
+    local modelName = tostring(entry.model.Name)
+    local failCount = FS.safeFailCount[entry.model] or 0
 
     -- отмычки: покупаем одну, если ни одной нет
     if countOwned("Lockpick") < 1 then
         print("[LeanHub] нет отмычек — покупаю")
+        FS.dbg("SAFE", "no lockpick, buying", "safe=", modelName, "ctx=", FS.dbgContext())
         Buyer.ensure("Lockpick", 1)
         if countOwned("Lockpick") < 1 then
-            FS.safeCd[entry.model] = os.clock() + 30
+            FS.safeCd[entry.model] = os.clock() + 20
+            FS.dbg("SAFE", "buy lockpick FAILED", "safe=", modelName,
+                "ctx=", FS.dbgContext(), FS.dbgInvSummary())
             return
+        end
+    end
+
+    -- на всякий случай берём отмычку в руку (промпт «Requires Lockpick»)
+    if inv and inv.items then
+        for g, it in pairs(inv.items) do
+            if it and it.name == "Lockpick" then
+                if not it.equipped then
+                    pcall(function() inv.setEquipped(g) end)
+                    task.wait(0.25)
+                end
+                break
+            end
         end
     end
 
@@ -2977,6 +3408,9 @@ local function safeStep()
         local parent = prompt.Parent
         if parent and parent:IsA("BasePart") then
             return parent.Position
+        end
+        if parent and parent:IsA("Attachment") then
+            return parent.WorldPosition
         end
         if parent then
             local ok, pos = pcall(function()
@@ -2993,16 +3427,42 @@ local function safeStep()
         return pr == nil or pr.Enabled == false
     end
 
+    local target = promptPos(entry.prompt)
+    -- авто-фикс: 1-я неудача — ещё раз скрытно с большей паузой;
+    -- 2-я и далее — временно обычный способ вплотную к сейфу, чтобы он точно открылся
+    local useVisibleFallback = failCount >= 2
+    local waitAfter = 0.55
+    if failCount == 1 then waitAfter = 0.9 end
+    if useVisibleFallback then waitAfter = 0.3 end
+
+    FS.dbg("SAFE", "attempt", "safe=", modelName, "fail=", failCount,
+        "strategy=", useVisibleFallback and "visible_fallback" or "stealth_under",
+        "target=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
+        "lockpicks=", countOwned("Lockpick"),
+        "promptEn=", tostring(entry.prompt and entry.prompt.Enabled),
+        "ctx=", FS.dbgContext())
+
     local done = false
+    local fired = 0
     do
         -- спамим E, пока сейф не откроется (фаза не закончена)
-        local target = promptPos(entry.prompt)
-        TP.go(target, { offset = 3, face = target })
-        task.wait(0.2)
-        local deadline = os.clock() + 15
+        if useVisibleFallback then
+            TP.go(target, { offset = 3, face = target })
+            task.wait(waitAfter)
+        elseif FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(target, 5)
+            task.wait(waitAfter)
+        else
+            TP.go(target, { offset = 3, face = target })
+            task.wait(0.2)
+        end
+        local deadline = os.clock() + (useVisibleFallback and 12 or 8)
         while os.clock() < deadline do
             if stopped or dead() or healthLow() then break end
-            if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then return end
+            if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then
+                FS.dbg("SAFE", "interrupted by urgent favorites", "safe=", modelName, "fired=", fired)
+                return
+            end
             if entry.model.Parent == nil then
                 done = true
                 break
@@ -3013,6 +3473,7 @@ local function safeStep()
                 break
             end
             firePrompt(pr)
+            fired += 1
             task.wait(0.15)
         end
         if not done and safeDone() then
@@ -3023,10 +3484,29 @@ local function safeStep()
     if done then
         FS.doneSafes[entry.model] = true
         FS.stats.safes += 1
-        print("[LeanHub] сейф/сундук открыт: " .. entry.model.Name)
+        FS.safeFailCount[entry.model] = nil
+        print("[LeanHub] сейф/сундук открыт: " .. modelName)
+        FS.dbg("SAFE", "OPENED", "safe=", modelName, "failsBefore=", failCount,
+            "strategy=", useVisibleFallback and "visible_fallback" or "stealth_under",
+            "fired=", fired, "ctx=", FS.dbgContext())
     else
-        -- не удалось подтвердить — откладываем, но не блокируем навсегда
-        FS.safeCd[entry.model] = os.clock() + 120
+        local fails = failCount + 1
+        FS.safeFailCount[entry.model] = fails
+        -- авто-фикс: через некоторое время пробуем снова (сначала скрытно, потом видимый фолбэк)
+        local retry = fails == 1 and 8 or (fails == 2 and 20 or 45)
+        FS.safeCd[entry.model] = os.clock() + retry
+        local dist = "?"
+        pcall(function()
+            local c = LP.Character
+            local h = c and c:FindFirstChild("HumanoidRootPart")
+            if h then dist = string.format("%.1f", (h.Position - target).Magnitude) end
+        end)
+        FS.dbg("SAFE", "FAILED", "safe=", modelName, "fails=", fails, "retryIn=", retry,
+            "strategy=", useVisibleFallback and "visible_fallback" or "stealth_under",
+            "fired=", fired, "dist=", dist,
+            "promptEn=", tostring(entry.prompt and entry.prompt.Enabled),
+            "modelParent=", tostring(entry.model.Parent ~= nil),
+            "ctx=", FS.dbgContext())
     end
 end
 
@@ -3225,8 +3705,30 @@ local function moneyStep(kind)
             return cashModelGone(model)
         end
 
-        -- серверные пачки (дроп / мир): как раньше — игрок телепортируется к пачке
-        -- (сервер проверяет дистанцию, клиентский перенос модели не принимается)
+        -- серверные пачки (дроп / мир): в скрытном режиме — под картой под пачкой,
+        -- клик по ClickDetector; иначе как раньше — телепорт к пачке и jiggle.
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(origPos, 5)
+            task.wait(0.55)
+            if cashModelGone(model) then return true end
+            local cdS = model:FindFirstChildWhichIsA("ClickDetector", true)
+            for _ = 1, 3 do
+                if stopped or dead() or healthLow() then break end
+                if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then
+                    return cashModelGone(model)
+                end
+                if cashModelGone(model) then return true end
+                if cdS then
+                    pcall(function() fireclickdetector(cdS) end)
+                end
+                local deadlineS = os.clock() + 0.45
+                while os.clock() < deadlineS and not stopped do
+                    if cashModelGone(model) then return true end
+                    task.wait(0.06)
+                end
+            end
+            return cashModelGone(model)
+        end
         TP.go(origPos, { up = 0.8 })
         task.wait(0.4)
         if cashModelGone(model) then return true end
@@ -3286,12 +3788,18 @@ local function moneyStep(kind)
         if entry.isGingerbread then
             FS.stats.gingerbread = (FS.stats.gingerbread or 0) + 1
             print(string.format("[LeanHub] печенька подобрана: %d 🍪", entry.amount))
+            FS.dbg("CASH_SERVER", "gingerbread picked", "amount=", entry.amount,
+                "ctx=", FS.dbgContext())
         else
             FS.stats.money = (FS.stats.money or 0) + 1
             print(string.format("[LeanHub] пачка подобрана: $%d", entry.amount))
+            FS.dbg("CASH_SERVER", "cash picked", "amount=", entry.amount,
+                "ctx=", FS.dbgContext())
         end
     else
         FS.skipCash[entry.model] = os.clock() + (entry.isGingerbread and 5 or 30)
+        FS.dbg("CASH_SERVER", "pick FAILED", "amount=", entry.amount,
+            "isGingerbread=", tostring(entry.isGingerbread), "ctx=", FS.dbgContext())
     end
 end
 
@@ -3396,12 +3904,18 @@ task.spawn(function()
                                 if kind == "gingerbread" then
                                     FS.stats.gingerbread = (FS.stats.gingerbread or 0) + 1
                                     print(string.format("[LeanHub] печенька подобрана: %d 🍪", amt))
+                                    FS.dbg("CASH_LOCAL", "gingerbread picked", "amount=", amt,
+                                        "ctx=", FS.dbgContext())
                                 else
                                     FS.stats.money = (FS.stats.money or 0) + 1
                                     print(string.format("[LeanHub] пачка подобрана: $%d", amt))
+                                    FS.dbg("CASH_LOCAL", "cash picked", "amount=", amt,
+                                        "ctx=", FS.dbgContext())
                                 end
                             else
                                 FS.skipCash[model] = os.clock() + 2
+                                FS.dbg("CASH_LOCAL", "pick FAILED", "kind=", kind, "amount=", amt,
+                                    "ctx=", FS.dbgContext())
                             end
                         end
                     end
@@ -3410,6 +3924,7 @@ task.spawn(function()
         end)
         if not ok then
             warn("[LeanHub] локальный сбор: " .. tostring(err))
+            FS.dbg("ERROR", "local cash collector", "err=", tostring(err), "ctx=", FS.dbgContext())
         end
         task.wait(0.12)
     end
@@ -3641,6 +4156,8 @@ local function dispatchWebhook(content, tts, threadId)
         url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
     end
     local entry = { content = content, tts = tts == true, url = url }
+    FS.dbg("WEBHOOK", "queue", "tts=", tostring(tts == true), "threadId=", tostring(threadId),
+        "useThread=", tostring(useThread), "content=", string.sub(tostring(content), 1, 500))
     if webhookBusy then
         table.insert(webhookQueue, entry)
         return
@@ -3671,9 +4188,11 @@ local function dispatchWebhook(content, tts, threadId)
                     })
                 end)
                 if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+                    FS.dbg("WEBHOOK", "sent ok", "status=", tostring(res.StatusCode), "tts=", tostring(useTts))
                     return
                 end
                 warn("[LeanHub] webhook request fail: " .. tostring(res and res.StatusCode or res))
+                FS.dbg("WEBHOOK", "send FAILED", "status=", tostring(res and res.StatusCode or res))
                 return
             end
             local ok, err = pcall(function()
@@ -3681,6 +4200,9 @@ local function dispatchWebhook(content, tts, threadId)
             end)
             if not ok then
                 warn("[LeanHub] webhook: " .. tostring(err))
+                FS.dbg("WEBHOOK", "send ERROR", "err=", tostring(err))
+            else
+                FS.dbg("WEBHOOK", "sent ok (PostAsync)", "tts=", tostring(useTts))
             end
         end
         send(entry.content, entry.tts, entry.url)
@@ -3705,6 +4227,9 @@ local function notifyFavoritePickup(itemName)
         tostring(itemName), favoriteEmoji(itemName), LP.Name, os.time(), game.JobId, farmType
     )
     content = content .. suffix
+    FS.dbg("FAV_PICKUP", "notify", "item=", tostring(itemName), "farmType=", farmType,
+        "isSpecial=", tostring(isSpecial), "threadId=", tostring(threadId),
+        "suffix=", tostring(suffix), "ctx=", FS.dbgContext())
     -- предметы из особого списка: всё сообщение отправляется как TTS (/tts)
     dispatchWebhook(content, isSpecial == true, threadId)
 end
@@ -3759,17 +4284,26 @@ Signal._leanhubHandleCaseDrop = function(caseName, success, info)
     dispatchWebhook(content, false, legThread ~= "" and legThread or nil)
     print(string.format("[LeanHub] выпал легендарный скин: %s — %s (%s)",
         skinDisplay, weaponName, displayCaseName))
+    FS.dbg("LEGENDARY_DROP", "case=", displayCaseName, "skin=", skinDisplay,
+        "weapon=", weaponName, "skinKey=", tostring(skinName), "ctx=", FS.dbgContext())
 end
 Signal.InvokeServer = function(method, ...)
     if method ~= "openCase" then
         return Signal._leanhubOrigInvoke(method, ...)
     end
     local caseName = ...
+    local moneyBefore = FS.dbgMoney()
+    local gbBefore = tostring(LP:GetAttribute("gingerbread"))
     local results = table.pack(Signal._leanhubOrigInvoke(method, ...))
+    FS.dbg("CASE_OPEN", "case=", tostring(caseName), "success=", tostring(results[1]),
+        "info=", results[2], "moneyBefore=", moneyBefore, "moneyAfter=", FS.dbgMoney(),
+        "gbBefore=", gbBefore, "gbAfter=", tostring(LP:GetAttribute("gingerbread")),
+        "ctx=", FS.dbgContext())
     pcall(Signal._leanhubHandleCaseDrop, caseName, results[1], results[2])
     return table.unpack(results, 1, results.n)
 end
 onCleanup(function()
+    FS.dbg("SESSION", "STOP", "ctx=", FS.dbgContext())
     if Signal._leanhubOrigInvoke then
         Signal.InvokeServer = Signal._leanhubOrigInvoke
         Signal._leanhubOrigInvoke = nil
@@ -3946,6 +4480,9 @@ Content Creator|2406878288|xXYORUXx07
                             local content = FS.staffAlertContent(plr, info.role)
                             print("[LeanHub] STAFF DETECTED: " .. tostring(plr.Name)
                                 .. " (" .. tostring(info.role) .. ") — отправляю вебхук и выхожу")
+                            FS.dbg("STAFF", "DETECTED", "name=", tostring(plr.Name),
+                                "userId=", tostring(plr.UserId), "role=", tostring(info.role),
+                                "ctx=", FS.dbgContext())
                             local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
                             local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
                             local staffThread = tostring(cfg.threadStaff or ""):match("^%s*(.-)%s*$") or ""
@@ -4068,6 +4605,7 @@ do
             if ok and done then
                 FS.stats.grabbed += 1
                 print("[LeanHub] независимое избранное: забрал " .. bestEntry.name)
+                FS.dbg("URGENT_FAV", "grabbed", "item=", bestEntry.name, "ctx=", FS.dbgContext())
                 notifyFavoritePickup(bestEntry.name)
                 if not Fluent.Unloaded then
                     pcall(function()
@@ -4188,9 +4726,14 @@ do
             return false
         end
 
-        -- встаём перед дверью и ждём синхронизацию позиции
-        TP.go(pos, { offset = 4, face = pos })
-        task.wait(0.5)
+        -- встаём под дверью (скрытно) и ждём синхронизацию позиции
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(pos, 5)
+            task.wait(0.55)
+        else
+            TP.go(pos, { offset = 4, face = pos })
+            task.wait(0.5)
+        end
         if stopped or dead() or healthLow() then
             doorBusy = false
             return false
@@ -4234,6 +4777,8 @@ do
         end
         FS.doorCd[door] = os.clock() + 2
         print("[LeanHub] keycard использован на двери: " .. tostring(target))
+        FS.dbg("KEYCARD_DOOR", "opened", "target=", tostring(target),
+            "door=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z), "ctx=", FS.dbgContext())
         doorBusy = false
         return true
     end
@@ -4371,9 +4916,14 @@ do
         if not it then return false, "gone" end
         if not slot.pos then return false, "no_slot" end
 
-        -- встаём к кабинету
-        TP.go(slot.pos, { offset = 3, face = slot.pos })
-        task.wait(0.4)
+        -- встаём под кабинетом (скрытно)
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(slot.pos, 5)
+            task.wait(0.55)
+        else
+            TP.go(slot.pos, { offset = 3, face = slot.pos })
+            task.wait(0.4)
+        end
         if stopped or dead() or healthLow() then return false, "abort" end
 
         -- берём гем/кольцо в руку
@@ -4469,6 +5019,9 @@ do
                     storedAny = true
                     FS.stats.gemsStored = (FS.stats.gemsStored or 0) + 1
                     print("[LeanHub] гем в Gem Cabinet: " .. entry.name)
+                    FS.dbg("GEM_STORE", "stored", "item=", entry.name,
+                        "cabinet=", tostring(slot.cabinetGuid), "slot=", tostring(slot.placementName),
+                        "ctx=", FS.dbgContext())
                     task.wait(0.25)
                 elseif why == "abort" or why == "gone" then
                     if why == "abort" then break end
@@ -4554,6 +5107,8 @@ local function useOneComponentBox()
         end)
     end
     print("[LeanHub] авто-открытие: " .. tostring(itemName or "Component Box") .. " использован (ЛКМ)")
+    FS.dbg("BOX_OPEN", "used", "item=", tostring(itemName or "Component Box"), "guid=", tostring(guid),
+        "ctx=", FS.dbgContext(), FS.dbgInvSummary())
     return true
 end
 
@@ -4687,6 +5242,7 @@ local function treasureMapStep()
     local total = #spawns
     local dug = 0
     print(string.format("[LeanHub] treasure map: начинаю, кладов %d", total))
+    FS.dbg("TREASURE", "start", "guid=", tostring(guid), "total=", total, "ctx=", FS.dbgContext())
 
     while #spawns > 0 do
         if stopped or dead() or healthLow() then break end
@@ -4699,15 +5255,25 @@ local function treasureMapStep()
             break
         end
 
-        pcall(function() TP.go(part.Position, { up = 3 }) end)
-        task.wait(0.22)
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(part.Position, 5)
+            task.wait(0.55)
+        else
+            pcall(function() TP.go(part.Position, { up = 3 }) end)
+            task.wait(0.22)
+        end
 
         local success, newList = false, nil
         for attempt = 1, 4 do
             if stopped or dead() then break end
             if attempt > 1 then
-                pcall(function() TP.go(part.Position, { up = 3 }) end)
-                task.wait(0.25)
+                if FS.stealth and FS.stealth.isEnabled() then
+                    FS.stealth.hideAt(part.Position, 5)
+                    task.wait(0.5)
+                else
+                    pcall(function() TP.go(part.Position, { up = 3 }) end)
+                    task.wait(0.25)
+                end
             end
             local okI, r1, r2 = pcall(function()
                 return Signal.InvokeServer("customAction", guid, "onActivated", spawnName)
@@ -4722,6 +5288,7 @@ local function treasureMapStep()
 
         if not success then
             print("[LeanHub] treasure map: сервер не принял раскопку — " .. tostring(spawnName))
+            FS.dbg("TREASURE", "dig FAILED", "spawn=", tostring(spawnName), "ctx=", FS.dbgContext())
             FS.treasureCooldown[guid] = os.clock() + 15
             break
         end
@@ -4743,6 +5310,7 @@ local function treasureMapStep()
             FS.treasureCooldown[guid] = nil
             FS.stats.treasure = (FS.stats.treasure or 0) + 1
             print(string.format("[LeanHub] treasure map: все клады выкопаны (%d/%d) — карта убрана", dug, total))
+            FS.dbg("TREASURE", "done", "dug=", dug, "total=", total, "ctx=", FS.dbgContext())
             break
         end
     end
@@ -4896,6 +5464,65 @@ do
             flat = Vector3.new(0, 0, 1)
         end
         local targetPos = glass.Position
+        -- скрытный режим: бьём стекло ремоутом attackMeleeHit из-под карты под витриной,
+        -- не залезая внутрь стекла (сервер принимает удар с глубины 5)
+        if FS.stealth and FS.stealth.isEnabled() then
+            local caseGuid = caseModel:GetAttribute("guid")
+            if not caseGuid then
+                FS.dbg("JEWELRY_GLASS", "FAIL no case guid", "case=", tostring(caseModel.Name), "ctx=", FS.dbgContext())
+                return false
+            end
+            FS.dbg("JEWELRY_GLASS", "start stealth break", "case=", tostring(caseModel.Name),
+                "guid=", tostring(caseGuid),
+                "pos=", string.format("%.1f,%.1f,%.1f", targetPos.X, targetPos.Y, targetPos.Z),
+                "ctx=", FS.dbgContext())
+            for attempt = 0, 2 do
+                if stopped then break end
+                if not glass.Parent or not isJewelryGlassIntact(glass) then
+                    FS.dbg("JEWELRY_GLASS", "broken", "case=", tostring(caseModel.Name), "attempt=", attempt, "ctx=", FS.dbgContext())
+                    return true
+                end
+                if attempt > 0 then
+                    print(string.format("[LeanHub] ювелирка: стекло %s не разбилось — переэкипирую кулаки (%d/2)",
+                        tostring(caseModel.Name), attempt))
+                    FS.dbg("JEWELRY_GLASS", "retry after fail", "case=", tostring(caseModel.Name), "attempt=", attempt,
+                        "ctx=", FS.dbgContext())
+                    jewelryEquipFists(true)
+                    task.wait(FS.jitter(0.15, 0.1))
+                end
+                local fists = jewelryEquipFists(false)
+                if not fists then
+                    FS.dbg("JEWELRY_GLASS", "FAIL no fists", "case=", tostring(caseModel.Name), "ctx=", FS.dbgContext())
+                    return false
+                end
+                if attempt == 0 then
+                    FS.stealth.hideAt(targetPos, 5)
+                    task.wait(0.55)
+                end
+                pcall(function()
+                    Signal.FireServer("attackOfMeleeSwing", "meleepunch")
+                end)
+                task.wait(0.08)
+                pcall(function()
+                    Signal.FireServer("attackMeleeHit", "jewelcase", { guid = caseGuid, meleeType = "meleepunch" })
+                end)
+                local deadline = os.clock() + 0.9
+                while os.clock() < deadline and not stopped do
+                    if not glass.Parent or not isJewelryGlassIntact(glass) then
+                        FS.dbg("JEWELRY_GLASS", "broken", "case=", tostring(caseModel.Name), "attempt=", attempt, "ctx=", FS.dbgContext())
+                        return true
+                    end
+                    task.wait(0.05)
+                end
+                if not glass.Parent or not isJewelryGlassIntact(glass) then
+                    FS.dbg("JEWELRY_GLASS", "broken", "case=", tostring(caseModel.Name), "attempt=", attempt, "ctx=", FS.dbgContext())
+                    return true
+                end
+            end
+            FS.dbg("JEWELRY_GLASS", "FAILED all attempts", "case=", tostring(caseModel.Name),
+                "ctx=", FS.dbgContext())
+            return (not glass.Parent) or (not isJewelryGlassIntact(glass))
+        end
         -- если не удалось разбить стекло кулаками — переэкипируем кулаки (до 2 раз) и бьём снова
         for attempt = 0, 2 do
             if stopped then break end
@@ -4970,13 +5597,19 @@ do
             else
                 local rstate = FS.jewelryRubble
                 local attempts = 0
+                local rubbleFails = tonumber(FS.jewelryRubbleFails) or 0
+                FS.dbg("JEWELRY_RUBBLE", "start", "pos=",
+                    string.format("%.1f,%.1f,%.1f", rubble.pos.X, rubble.pos.Y, rubble.pos.Z),
+                    "failsBefore=", rubbleFails, "ctx=", FS.dbgContext(), FS.dbgInvSummary())
                 while not stopped and alive() and not healthLow() do
                     if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then return end
                     if jewelryHighYieldHasGems() then
                         FS.jewelryBlown[rubble.inst] = true
+                        FS.jewelryRubbleFails = 0
                         rstate.last = nil
                         rstate.tries = 0
                         print("[LeanHub] ювелирка: rubbles взорваны — гемы появились в HighYield")
+                        FS.dbg("JEWELRY_RUBBLE", "DESTROYED (gems visible)", "attempts=", attempts, "ctx=", FS.dbgContext())
                         break
                     end
                     local cur = jewelryRubbleInfo()
@@ -4985,11 +5618,18 @@ do
                         rstate.tries = 0
                         break
                     end
-                    if attempts >= 15 then
+                    if attempts >= 10 then
+                        rubbleFails += 1
+                        FS.jewelryRubbleFails = rubbleFails
                         rstate.last = nil
                         rstate.tries = 0
-                        FS.cooldown.jewelry = os.clock() + 30
-                        print("[LeanHub] ювелирка: rubbles не разрушаются — пауза 30 c")
+                        -- авто-фикс: пауза поменьше и на следующей серии — видимая позиция для броска
+                        FS.cooldown.jewelry = os.clock() + 5
+                        print("[LeanHub] ювелирка: rubbles не разрушаются — пауза 5 c, затем другой способ броска")
+                        FS.dbg("JEWELRY_RUBBLE", "FAILED series", "attempts=", attempts,
+                            "seriesFails=", rubbleFails,
+                            "rubble=", string.format("%.1f,%.1f,%.1f", cur.pos.X, cur.pos.Y, cur.pos.Z),
+                            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
                         return
                     end
                     if rstate.last ~= cur.inst then
@@ -4998,17 +5638,22 @@ do
                     end
                     local tnt = getTntItem()
                     if not tnt then
+                        FS.dbg("JEWELRY_RUBBLE", "no TNT in cache — buying", "attempt=", attempts,
+                            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
                         local okBuy, resBuy = Buyer.ensure("TNT", 5)
                         tnt = getTntItem()
                         if not okBuy or not tnt then
                             print("[LeanHub] ювелирка: не удалось купить TNT для rubbles: " .. tostring(resBuy))
-                            FS.cooldown.jewelry = os.clock() + 15
+                            FS.dbg("JEWELRY_RUBBLE", "TNT buy FAILED", "okBuy=", tostring(okBuy),
+                                "res=", tostring(resBuy), "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+                            FS.cooldown.jewelry = os.clock() + 8
                             return
                         end
                         cur = jewelryRubbleInfo()
                         if not cur then break end
                         if jewelryHighYieldHasGems() then
                             FS.jewelryBlown[rubble.inst] = true
+                            FS.jewelryRubbleFails = 0
                             print("[LeanHub] ювелирка: rubbles взорваны — гемы появились в HighYield")
                             break
                         end
@@ -5016,13 +5661,27 @@ do
 
                     attempts += 1
                     rstate.tries = attempts
-                    -- встаём возле камней (снаружи сваи) и ждём 0.5 с после ТП
-                    TP.go(cur.pos, { offset = 18, face = cur.pos })
-                    task.wait(0.5)
+                    -- скрытно под картой; после 2 неудачных скрытных бросков — видимый фолбэк (авто-фикс),
+                    -- потому что TNT из-под пола часто взрывается о перекрытие и не достаёт rubbles
+                    local useVisible = rubbleFails >= 1 or attempts >= 3 or not (FS.stealth and FS.stealth.isEnabled())
+                    if useVisible and attempts == 3 and rubbleFails == 0 then
+                        print("[LeanHub] ювелирка: TNT из-под карты не достаёт rubbles — авто-фикс: бросаю с видимой позиции")
+                        FS.dbg("JEWELRY_RUBBLE", "AUTO-FIX: switching to visible throw position after 2 stealth fails",
+                            "rubble=", string.format("%.1f,%.1f,%.1f", cur.pos.X, cur.pos.Y, cur.pos.Z),
+                            "ctx=", FS.dbgContext())
+                    end
+                    if useVisible then
+                        TP.go(cur.pos, { offset = 18, face = cur.pos })
+                        task.wait(0.5)
+                    else
+                        FS.stealth.hideAt(cur.pos, 18)
+                        task.wait(0.55)
+                    end
                     if stopped or dead() or healthLow() then break end
                     -- если гемы уже появились, пока телепортировались — не тратим TNT
                     if jewelryHighYieldHasGems() then
                         FS.jewelryBlown[rubble.inst] = true
+                        FS.jewelryRubbleFails = 0
                         rstate.last = nil
                         rstate.tries = 0
                         print("[LeanHub] ювелирка: rubbles взорваны — гемы появились в HighYield")
@@ -5030,6 +5689,13 @@ do
                     end
                     cur = jewelryRubbleInfo()
                     if not cur then break end
+                    local tntAmmo = "?"
+                    pcall(function() tntAmmo = tostring(tnt.ammoManager and tnt.ammoManager.ammo) end)
+                    FS.dbg("JEWELRY_RUBBLE", "throw attempt", "n=", attempts,
+                        "strategy=", useVisible and "visible18" or "stealth18",
+                        "tntAmmo=", tntAmmo, "money=", FS.dbgMoney(),
+                        "rubble=", string.format("%.1f,%.1f,%.1f", cur.pos.X, cur.pos.Y, cur.pos.Z),
+                        "ctx=", FS.dbgContext())
                     local okThrow = throwTNTAt(cur.pos)
                     if okThrow then
                         if tnt.ammoManager and (tonumber(tnt.ammoManager.ammo) or 0) <= 0 then
@@ -5039,6 +5705,7 @@ do
                         print(string.format("[LeanHub] ювелирка: TNT в rubbles (%d)", attempts))
                     else
                         print("[LeanHub] ювелирка: не удалось бросить TNT в rubbles")
+                        FS.dbg("JEWELRY_RUBBLE", "throw returned false", "n=", attempts, "ctx=", FS.dbgContext())
                     end
                     -- остаёмся возле камней и ждём появления гемов в HighYieldSpawns
                     local deadline = os.clock() + 2.5
@@ -5050,9 +5717,12 @@ do
                     if jewelryHighYieldHasGems() then
                         FS.jewelryBlown[rubble.inst] = true
                         FS.jewelryBlown[cur.inst] = true
+                        FS.jewelryRubbleFails = 0
                         rstate.last = nil
                         rstate.tries = 0
                         print(string.format("[LeanHub] ювелирка: rubbles взорваны с %d попытки — гемы появились в HighYield", attempts))
+                        FS.dbg("JEWELRY_RUBBLE", "DESTROYED", "attempts=", attempts,
+                            "strategy=", useVisible and "visible18" or "stealth18", "ctx=", FS.dbgContext())
                         break
                     end
                     -- гемы не появились — значит TNT не сработал/не долетел: кидаем ещё
@@ -5090,6 +5760,9 @@ do
                 FS.stats.grabbed += 1
                 FS.stats.jewelry = (FS.stats.jewelry or 0) + 1
                 print("[LeanHub] ювелирка: забрал " .. entry.name)
+                FS.dbg("JEWELRY_GEM", "grabbed", "item=", entry.name,
+                    "pos=", string.format("%.1f,%.1f,%.1f", entry.pos.X, entry.pos.Y, entry.pos.Z),
+                    "ctx=", FS.dbgContext())
                 notifyFavoritePickup(entry.name)
             else
                 FS.jewelrySkip[gem] = os.clock() + 15
@@ -5186,6 +5859,7 @@ do
 
         if (st.thrown or 0) == 0 then
             print(string.format("[LeanHub] корабль: начинаю взрыв — нужно %d TNT", SHIP_TNT_GOAL))
+            FS.dbg("SHIP", "start bombing", "goal=", SHIP_TNT_GOAL, "ctx=", FS.dbgContext(), FS.dbgInvSummary())
         end
 
         local fails = 0
@@ -5233,6 +5907,13 @@ do
             local target = base and base.Position or pivotPos(ship)
             if not target then break end
 
+            -- TNT из-под карты под кораблём взрывается о грунт/воду, не долетает до корабля
+            -- и задевает самого игрока — поэтому для корабля всегда используем проверенную
+            -- позицию сбоку (offset 32, вне радиуса взрыва 25), это авто-фикс невидимого броска.
+            if not FS.shipStealthNoteLogged then
+                FS.shipStealthNoteLogged = true
+                FS.dbg("SHIP", "using visible side throw position (under-map TNT ineffective)", "ctx=", FS.dbgContext())
+            end
             TP.go(target, { offset = SHIP_THROW_OFFSET, face = target })
             task.wait(0.1)
             -- цель могла сдвинуться, пока летели/покупали
@@ -5250,6 +5931,9 @@ do
                     pcall(function() inv.remove(tnt.guid) end)
                 end
                 print(string.format("[LeanHub] корабль: TNT %d/%d", st.thrown, SHIP_TNT_GOAL))
+                FS.dbg("SHIP", "throw counted", "thrown=", st.thrown, "/", SHIP_TNT_GOAL,
+                    "ship=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
+                    "ctx=", FS.dbgContext())
             else
                 fails += 1
                 if fails >= 3 then
@@ -5264,6 +5948,7 @@ do
             st.done = ship
             print(string.format("[LeanHub] корабль: закинуто %d/%d TNT — перехожу к следующему циклу",
                 st.thrown, SHIP_TNT_GOAL))
+            FS.dbg("SHIP", "bombing done", "thrown=", st.thrown, "ctx=", FS.dbgContext())
         end
     end
 end
@@ -5498,9 +6183,11 @@ task.spawn(function()
             continue
         end
         saveHopHistory()
+        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         hopWaitSpawnShield()
         print("[LeanHub] hop-цикл: банк")
         if cfg.farmBank then hopDrainBank() end
+        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         -- сразу после 1 этапа: шаг назад на 1 стад
         do
             local c = LP.Character
@@ -5516,12 +6203,15 @@ task.spawn(function()
         end
         print("[LeanHub] hop-цикл: сейфы")
         if cfg.farmSafe then hopSafesPhase() end
+        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         print("[LeanHub] hop-цикл: избранное на " .. tostring(cfg.hopFavSec) .. " c")
         hopFavoritesPhase()
+        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         if cfg.christmasMode then
             print("[LeanHub] hop-цикл: Christmas " .. tostring(cfg.hopChristmasSec or 20) .. " c")
             hopChristmasPhase()
         end
+        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         print("[LeanHub] hop-цикл: прыжок на новый сервер")
         doServerHop()
         task.wait(2)
@@ -5721,6 +6411,7 @@ if spyMode then
             for _, plr in ipairs(found) do table.insert(namesFound, plr.Name) end
             print("[LeanHub] PlayerSpy: НАЙДЕНЫ " .. table.concat(namesFound, ", ")
                 .. " | JobID=" .. game.JobId .. " — поиск остановлен")
+            FS.dbg("PLAYERSPY", "FOUND", "names=", table.concat(namesFound, ","), "ctx=", FS.dbgContext())
             for i, plr in ipairs(found) do
                 print(string.format("[LeanHub] PlayerSpy: %s detected! DisplayName=%s UserId=%d Profile=https://www.roblox.com/users/%d/profile",
                     plr.Name, plr.DisplayName, plr.UserId, plr.UserId))
@@ -5745,16 +6436,36 @@ task.spawn(function()
             if not cfg.farm or Fluent.Unloaded then return end
             if hopMode then return end -- в hop-режиме работает только hop-стейт-машина
             if dead() then
+                if not FS.dbgWasDead then
+                    FS.dbgWasDead = true
+                    FS.dbg("PLAYER", "DEAD", "ctx=", FS.dbgContext())
+                end
                 task.wait(1)
                 return
+            elseif FS.dbgWasDead then
+                FS.dbgWasDead = false
+                FS.dbg("PLAYER", "RESPAWNED/ALIVE", "ctx=", FS.dbgContext())
+            end
+
+            -- скрытный режим: между действиями персонаж сидит в сейф-зоне (под картой),
+            -- а к целям телепортируется только под карту прямо под ними
+            if FS.stealth and FS.stealth.isEnabled() then
+                FS.stealth.safeZone()
             end
 
             -- 0. здоровье — абсолютный приоритет
             if healthLow() then
+                if not FS.dbgLowHp then
+                    FS.dbgLowHp = true
+                    FS.dbg("PLAYER", "LOW HP -> heal", "hp=", FS.dbgHP(), "ctx=", FS.dbgContext())
+                end
                 if christmasAutoTick then christmasAutoTick() end
                 healthStep()
                 did = true
                 return
+            elseif FS.dbgLowHp then
+                FS.dbgLowHp = false
+                FS.dbg("PLAYER", "HP OK", "hp=", FS.dbgHP(), "ctx=", FS.dbgContext())
             end
 
             -- 0.25: закрытые keycard-двери — тратим подходящий keycard и открываем
@@ -5828,6 +6539,7 @@ task.spawn(function()
 
         if not ok then
             warn("[LeanHub] ошибка цикла: " .. tostring(err))
+            FS.dbg("ERROR", "main loop", "err=", tostring(err), "ctx=", FS.dbgContext())
             task.wait(1)
         end
 
@@ -6449,6 +7161,20 @@ Tabs.Teleports:AddButton({
             local msg = myZone and "Свой участок не найден"
                 or (plots and "Свободный участок не найден" or "Дома не найдены")
             Fluent:Notify({ Title = "Телепорт", Content = msg, Duration = 2 })
+        end
+    end,
+})
+
+Tabs.Teleports:AddButton({
+    Title = "Покупка Gem Cabinet",
+    Description = "К витрине Gem Cabinet в магазине мебели (FurnitureOnSale)",
+    Callback = function()
+        local fos = workspace:FindFirstChild("FurnitureOnSale")
+        local model = fos and (fos:FindFirstChild("GemCabinet") or fos:FindFirstChild("LuxuryGemCabinet"))
+        if model and tpToInstance(model, 4) then
+            Fluent:Notify({ Title = "Телепорт", Content = "Gem Cabinet (" .. tostring(model.Name) .. ")", Duration = 1.5 })
+        else
+            Fluent:Notify({ Title = "Телепорт", Content = "Gem Cabinet не найден", Duration = 2 })
         end
     end,
 })
@@ -7398,8 +8124,13 @@ local function christmasCollectClaimable(force)
                 count += 1
                 print("[LeanHub] Christmas quest собран: " .. tostring(q.title)
                     .. " (+" .. tostring(q.rewardText or q.gingerbreadEffective) .. " 🍪)")
+                FS.dbg("QUEST_CLAIM", "slot=", q.slot, "title=", tostring(q.title),
+                    "reward=", tostring(q.rewardText or q.gingerbreadEffective),
+                    "ctx=", FS.dbgContext())
             elseif not ok then
                 warn("[LeanHub] Christmas collect err: " .. tostring(res))
+                FS.dbg("QUEST_CLAIM", "ERROR", "slot=", q.slot, "title=", tostring(q.title),
+                    "err=", tostring(res), "ctx=", FS.dbgContext())
             end
         end
     end
@@ -7428,8 +8159,14 @@ local function christmasCasesStep(q)
     if not (ok and res) then
         warn("[LeanHub] Christmas cases: покупка не удалась "
             .. tostring(ok and ("res=" .. tostring(res) .. " extra=" .. tostring(extra)) or res))
+        FS.dbg("CASE_BUY", "Series4Light FAILED", "ok=", tostring(ok), "res=", tostring(res),
+            "extra=", tostring(extra), "ctx=", FS.dbgContext())
         XMAS_AUTO.caseNext = os.clock() + 3
         return true
+    end
+    if ok then
+        FS.dbg("CASE_BUY", "Series4Light bought", "qty=", qty, "threshold=", threshold,
+            "money=", FS.dbgMoney(), "ctx=", FS.dbgContext())
     end
     print("[LeanHub] Christmas cases: куплено " .. tostring(qty) .. " x Series 4 Light (порог $" .. tostring(threshold) .. ")")
     task.wait(FS.jitter(0.4, 0.25))
@@ -7469,8 +8206,11 @@ XMAS_AUTO.buyChristmasCaseStep = function()
                 return true
             end
             lastErr = o and tostring(opened) or tostring(opened)
+            FS.dbg("CASE_OPEN", "Christmas attempt failed", "attempt=", attempt,
+                "ok=", tostring(o), "opened=", tostring(opened), "ctx=", FS.dbgContext())
         end
         warn("[LeanHub] Christmas case: openCase fail: " .. tostring(lastErr))
+        FS.dbg("CASE_OPEN", "Christmas FAILED all attempts", "err=", tostring(lastErr), "ctx=", FS.dbgContext())
         return false
     end
 
@@ -7492,10 +8232,13 @@ XMAS_AUTO.buyChristmasCaseStep = function()
     if not (ok and bought) then
         if ok and extra == 0 then
             warn("[LeanHub] Christmas case: лимит покупок исчерпан")
+            FS.dbg("CASE_BUY", "Christmas limit reached", "ctx=", FS.dbgContext())
             XMAS_AUTO.caseBuyNext = now + 300
         else
             warn("[LeanHub] Christmas case: покупка не удалась "
                 .. tostring(ok and ("res=" .. tostring(bought) .. " extra=" .. tostring(extra)) or bought))
+            FS.dbg("CASE_BUY", "Christmas FAILED", "ok=", tostring(ok), "bought=", tostring(bought),
+                "extra=", tostring(extra), "ctx=", FS.dbgContext())
             XMAS_AUTO.caseBuyNext = now + 5
         end
         return false
@@ -7503,6 +8246,8 @@ XMAS_AUTO.buyChristmasCaseStep = function()
     XMAS_AUTO.caseBuyNext = os.clock() + 0.7
     print(string.format("[LeanHub] Christmas case: куплен за 10000 🍪 (осталось %s)",
         tostring(tonumber(LP:GetAttribute("gingerbread")) or "?")))
+    FS.dbg("CASE_BUY", "Christmas bought", "gingerbread=", tostring(LP:GetAttribute("gingerbread")),
+        "ctx=", FS.dbgContext())
 
     XMAS_AUTO.pendingChristmasCase = not openChristmasCase()
     return true
@@ -7636,8 +8381,14 @@ local function christmasFurnitureStep(q)
             end
             if not spot then return false end
 
-            TP.go(Vector3.new(spot.X, topY, spot.Z), { up = 2.5 })
-            task.wait(FS.jitter(0.3, 0.18))
+            if FS.stealth and FS.stealth.isEnabled() then
+                -- скрытно: под картой под точкой установки мебели в доме
+                FS.stealth.hideAt(Vector3.new(spot.X, topY, spot.Z), 5)
+                task.wait(0.55)
+            else
+                TP.go(Vector3.new(spot.X, topY, spot.Z), { up = 2.5 })
+                task.wait(FS.jitter(0.3, 0.18))
+            end
             local cf = CFrame.new(spot.X, spot.Y, spot.Z)
             local okP, placed = pcall(function()
                 return Signal.InvokeServer("placeFurniture", furnName, cf, 0, 0, 0)
@@ -7645,12 +8396,20 @@ local function christmasFurnitureStep(q)
             if okP and placed then
                 print(string.format("[LeanHub] Christmas furniture: поставлен %s (прогресс %s/%s)",
                     furnName, tostring(q.progress or 0), tostring(q.requirement or 10)))
+                FS.dbg("FURNITURE", "placed", "furn=", tostring(furnName),
+                    "spot=", string.format("%.1f,%.1f,%.1f", spot.X, spot.Y, spot.Z),
+                    "progress=", tostring(q.progress), "/", tostring(q.requirement),
+                    "ctx=", FS.dbgContext())
                 task.wait(FS.jitter(0.18, 0.12))
                 christmasGetQuests(true)
                 return true
             end
             print("[LeanHub] Christmas furniture: не удалось поставить " .. furnName
                 .. " (" .. tostring(okP and placed or placed) .. ")")
+            FS.dbg("FURNITURE", "place FAILED", "furn=", tostring(furnName),
+                "okP=", tostring(okP), "placed=", tostring(placed),
+                "spot=", string.format("%.1f,%.1f,%.1f", spot.X, spot.Y, spot.Z),
+                "ctx=", FS.dbgContext())
             return true -- не покупаем лишнего, попробуем позже
         end
         -- нет Christmas-мебели в инвентаре — ниже докупаем Santa Hat
@@ -7669,17 +8428,23 @@ local function christmasFurnitureStep(q)
     if XMAS_AUTO.furnStall >= 2 then return false end
 
     local pos = part.Position
-    TP.go(pos, { offset = 4, face = pos, up = 1.5 })
-    task.wait(0.15)
-    christmasAimCamera(pos)
+    if not (FS.stealth and FS.stealth.isEnabled()) then
+        TP.go(pos, { offset = 4, face = pos, up = 1.5 })
+        task.wait(0.15)
+        christmasAimCamera(pos)
+    end
     XMAS_AUTO.furnNext = os.clock() + 0.75
 
     local baseProg = tonumber(q.progress) or 0
     local ok, bought, owned, limitErr = pcall(function()
         return Signal.InvokeServer("attemptPurchaseFurniture", "SantaHat")
     end)
+    FS.dbg("FURNITURE", "buy attempt", "ok=", tostring(ok), "bought=", tostring(bought),
+        "owned=", tostring(owned), "limitErr=", tostring(limitErr),
+        "progressBefore=", tostring(baseProg), "money=", FS.dbgMoney(), "ctx=", FS.dbgContext())
     if not ok then
         warn("[LeanHub] Christmas furniture buy err: " .. tostring(bought))
+        FS.dbg("FURNITURE", "buy ERROR", "err=", tostring(bought), "ctx=", FS.dbgContext())
         XMAS_AUTO.furnStall += 1
         return true
     end
@@ -7974,8 +8739,149 @@ local function christmasSpamFists(t, kind, slot, baseProgress, maxHits)
     return hits, gained
 end
 
+-- Скрытное уничтожение банкоматов: прячемся под картой под банкоматом и
+-- обнуляем локальное здоровье (клиентский обработчик сам шлёт setATMHealth на сервер).
+local function christmasStealthAtmStep(q)
+    local kind = "atms"
+    local st = XMAS_AUTO.idle
+    if st.slot ~= q.slot or st.kind ~= kind then
+        st.slot = q.slot
+        st.kind = kind
+        st.target = nil
+        st.next[kind] = 1
+        st.ban = {}
+        st.started = 0
+        st.baseProgress = tonumber(q.progress) or 0
+    end
+    local function progressNow()
+        return tonumber(LP:GetAttribute("Q" .. q.slot .. "Progress")) or 0
+    end
+    local curProg = progressNow()
+    if curProg > (st.baseProgress or 0) then
+        print(string.format("[LeanHub] Christmas atms: прогресс %d -> %d", st.baseProgress or 0, curProg))
+        st.target = nil
+        st.next[kind] = (st.next[kind] or 1) + 1
+        st.baseProgress = curProg
+        christmasGetQuests(true)
+        return true
+    end
+    local function validTarget(t)
+        if not t or not t.model or not t.model.Parent or not t.part or not t.part.Parent then return false end
+        if t.model:GetAttribute("isDestroyed") == true then return false end
+        local hp = tonumber(t.model:GetAttribute("health"))
+        if hp ~= nil and hp <= 0 then return false end
+        return true
+    end
+    if st.target and not validTarget(st.target) then
+        st.target = nil
+        st.next[kind] = (st.next[kind] or 1) + 1
+    end
+    if st.target and (os.clock() - (st.started or 0)) >= 10 then
+        print("[LeanHub] Christmas atms: цель не сломана за 10 c — пропускаю " .. tostring(st.target.model and st.target.model.Name))
+        if st.target.model then st.ban[st.target.model] = os.clock() + 120 end
+        st.target = nil
+        st.next[kind] = (st.next[kind] or 1) + 1
+    end
+    if not st.target then
+        local list = getChristmasAttackTargets("atms")
+        if #list == 0 then return false end
+        local startIdx = ((st.next[kind] or 1) - 1) % #list + 1
+        local chosen
+        for offset = 0, #list - 1 do
+            local idx = ((startIdx - 1 + offset) % #list) + 1
+            local cand = list[idx]
+            if not (st.ban[cand.model] and st.ban[cand.model] > os.clock()) then
+                chosen = cand
+                st.next[kind] = idx + 1
+                break
+            end
+        end
+        if not chosen then
+            st.ban = {}
+            chosen = list[startIdx]
+            st.next[kind] = startIdx % #list + 1
+        end
+        st.target = chosen
+        st.started = os.clock()
+        st.baseProgress = curProg
+    end
+    local t = st.target
+    if not t or not t.model or not t.model.Parent then
+        st.target = nil
+        return true
+    end
+
+    local pos = t.part.Position
+    FS.stealth.hideAt(pos, 5)
+    task.wait(0.55)
+    if not t.model.Parent then
+        st.target = nil
+        return true
+    end
+    local atmId = t.model:GetAttribute("atmId")
+    local hpBefore = tostring(t.model:GetAttribute("health"))
+    -- локальная атрибута health=0 запускает игровой обработчик setATMHealth(atmId, 0)
+    pcall(function() t.model:SetAttribute("health", 0) end)
+    task.wait(1.0)
+    local afterProg = progressNow()
+    local destroyed = t.model:GetAttribute("isDestroyed") == true
+    print(string.format("[LeanHub] Christmas atms: %s (atmId=%s, HP %s->0) скрытно, destroyed=%s, прогресс %d->%d",
+        tostring(t.model.Name), tostring(atmId), hpBefore, tostring(destroyed), st.baseProgress or 0, afterProg))
+    FS.dbg("ATM", "stealth destroy", "atm=", tostring(t.model.Name), "atmId=", tostring(atmId),
+        "hp=", hpBefore, "destroyed=", tostring(destroyed),
+        "progress=", tostring(st.baseProgress or 0), "->", tostring(afterProg),
+        "pos=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z), "ctx=", FS.dbgContext())
+    if afterProg > (st.baseProgress or 0) then
+        st.target = nil
+        st.baseProgress = afterProg
+        st.next[kind] = (st.next[kind] or 1) + 1
+        christmasGetQuests(true)
+        FS.dbg("ATM", "progress OK", "progress=", tostring(afterProg), "ctx=", FS.dbgContext())
+        return true
+    end
+    if destroyed then
+        -- сервер не принял урон из-под карты — на время переключаемся на обычный способ (внутри ATM)
+        st.ban[t.model] = os.clock() + 120
+        st.target = nil
+        st.next[kind] = (st.next[kind] or 1) + 1
+        FS.stealthAtmFallbackUntil = os.clock() + 120
+        print("[LeanHub] Christmas atms: сервер не принял скрытый урон — временно обычный способ")
+        FS.dbg("ATM", "AUTO-FIX: stealth rejected, fallback to visible for 120s",
+            "atm=", tostring(t.model.Name), "ctx=", FS.dbgContext())
+    end
+    return true
+end
+
 -- банкоматы / подарки: покупаем Raygun, наводимся и стреляем в цель (ЛКМ)
 local function christmasIdleAttack(q)
+    if q.category == "atms" and FS.stealth and FS.stealth.isEnabled()
+        and not (FS.stealthAtmFallbackUntil and os.clock() < FS.stealthAtmFallbackUntil) then
+        return christmasStealthAtmStep(q)
+    end
+    if q.category == "presents" and FS.stealth and FS.stealth.isEnabled() then
+        -- из сейф-зоны, без телепорта: health=0 запускает attemptCollectMob и спавн печенек
+        local list = getChristmasAttackTargets("presents")
+        local broken = 0
+        for _, cand in ipairs(list) do
+            if stopped or dead() or healthLow() then break end
+            local m = cand.model
+            if m and m.Parent then
+                local hp = tonumber(m:GetAttribute("health"))
+                if hp == nil or hp > 0 then
+                    pcall(function() m:SetAttribute("health", 0) end)
+                    broken += 1
+                    FS.stats.presents = (FS.stats.presents or 0) + 1
+                    print("[LeanHub] Christmas presents: разбит " .. tostring(m.Name) .. " (скрытно, из сейф-зоны)")
+                    FS.dbg("PRESENT", "broken (quest attack)", "mob=", tostring(m.Name),
+                        "mobName=", tostring(m:GetAttribute("mobName")),
+                        "pos=", string.format("%.1f,%.1f,%.1f", cand.part.Position.X, cand.part.Position.Y, cand.part.Position.Z),
+                        "ctx=", FS.dbgContext())
+                    task.wait(0.12)
+                end
+            end
+        end
+        return broken > 0
+    end
     local kind = q.category
     local st = XMAS_AUTO.idle
     if st.slot ~= q.slot or st.kind ~= kind then
@@ -8181,6 +9087,39 @@ local function christmasPresentsIdleStep()
     -- чтобы christmasIdleStep продолжил обычную обработку (квесты/др.)
     if christmasAnyOtherCyclePending() then return false end
 
+    if FS.stealth and FS.stealth.isEnabled() then
+        -- из сейф-зоны, без телепорта: обнуляем локальное здоровье подарка —
+        -- клиентский обработчик шлёт attemptCollectMob (сервер принимает и с дальнего расстояния)
+        -- и спавнит локальные печеньки, которые подбирает параллельный сборщик.
+        XMAS_AUTO.idleActive = true
+        local broken = 0
+        for _, cand in ipairs(list) do
+            if stopped or dead() or healthLow() then break end
+            if christmasAnyOtherCyclePending() then break end
+            local m = cand.model
+            if m and m.Parent then
+                local hp = tonumber(m:GetAttribute("health"))
+                if hp == nil or hp > 0 then
+                    local ok = pcall(function() m:SetAttribute("health", 0) end)
+                    if ok then
+                        broken += 1
+                        FS.stats.presents = (FS.stats.presents or 0) + 1
+                        print("[LeanHub] Christmas presents: разбит " .. tostring(m.Name) .. " (скрытно, из сейф-зоны)")
+                        FS.dbg("PRESENT", "broken", "mob=", tostring(m.Name),
+                            "mobName=", tostring(m:GetAttribute("mobName")),
+                            "pos=", string.format("%.1f,%.1f,%.1f", cand.part.Position.X, cand.part.Position.Y, cand.part.Position.Z),
+                            "ctx=", FS.dbgContext())
+                    end
+                    task.wait(0.12)
+                end
+            end
+        end
+        if #getChristmasAttackTargets("presents") == 0 then
+            XMAS_AUTO.idleActive = false
+        end
+        return broken > 0
+    end
+
     -- ближайший подарок
     local pp = playerPos()
     local target, bestDist
@@ -8320,6 +9259,11 @@ christmasIdleStep = function()
         XMAS_AUTO.idleActive = false
         christmasStopAim()
         return false
+    end
+    -- в скрытном режиме все рождественские шаги (кейсы, награды, подарки, мебель)
+    -- начинаются из сейф-зоны; под карту лезем только когда нужно близко к цели
+    if FS.stealth and FS.stealth.isEnabled() then
+        FS.stealth.safeZone()
     end
 
     -- 0) во время бездействия ломаем все подарки; прерываемся на любой другой цикл
