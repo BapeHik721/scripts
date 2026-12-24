@@ -129,7 +129,7 @@ local function norm(s)
 end
 
 -- ссылка на этот файл в GitHub (для копируемых лоадстрингов)
-local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub beta.luau"
+local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub%20beta.luau"
 
 ---------------------------------------------------------------------------
 -- Локализация (русский / английский)
@@ -225,6 +225,16 @@ local EN = {
     ["Свой дом"] = "My home",
     ["К своему участку (Zone с owner = ты)"] = "To your plot (Zone with owner = you)",
     ["Свой участок не найден"] = "Your plot not found",
+    ["Дилер (Black Market)"] = "Dealer (Black Market)",
+    ["К NPC-дилеру скупщика под картой"] = "To the Black Market dealer NPC under the map",
+    ["Дилер не найден"] = "Dealer not found",
+
+    -- Legit / MapInfo
+    ["Легитные функции: информация на игровой карте — избранные предметы и все игроки сервера."] = "Legit features: in-game map info — favorite items and all server players.",
+    ["Избранное на карте"] = "Favorites on map",
+    ["Показывать иконки/модели избранных предметов на игровой карте в их точках"] = "Show icons/models of favorite items on the in-game map at their positions",
+    ["Игроки на карте (Players)"] = "Players on map (Players)",
+    ["Кнопка Players рядом с Friends / Clan / Locations — показывает всех игроков сервера"] = "Players button next to Friends / Clan / Locations — shows all server players",
 
     -- ServerHop
     ["Одноцикловый проход: банк → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается."] = "Single-cycle pass: bank → safes → favorites for N seconds (timer pauses while banking/low HP) → hop to a server not visited for ≥10 minutes. The button below copies the GitHub loadstring + config; the UI is not loaded on the new server.",
@@ -258,6 +268,8 @@ local EN = {
     -- Настройки
     ["Названия в мире"] = "World labels",
     ["Подписи над пикапами"] = "Labels above pickups",
+    ["Только избранное в подписях"] = "Favorites only in world labels",
+    ["Подписи в мире только над избранными предметами"] = "Show world labels only above favorite items",
     ["Денежные пачки"] = "Cash bundles",
     ["Показывать CashBundle в списке"] = "Show CashBundle in the list",
     ["Сортировать по дистанции"] = "Sort by distance",
@@ -312,6 +324,10 @@ local EN = {
     ["Покупка Gem Cabinet"] = "Buy Gem Cabinet",
     ["К витрине Gem Cabinet в магазине мебели (FurnitureOnSale)"] = "To the Gem Cabinet display in the furniture store (FurnitureOnSale)",
     ["Gem Cabinet не найден"] = "Gem Cabinet not found",
+    ["Минимальное потребление ресурсов"] = "Minimum resource usage",
+    ["Отключает 3D-прорисовку, убирает текстуры/тени/эффекты/постобработку, FPS до 15 и минимальное качество — меньше CPU/GPU/RAM"] = "Disables 3D rendering, removes textures/shadows/effects/post-processing, caps FPS at 15 and sets minimum quality — less CPU/GPU/RAM",
+    ["Оставляет картинку, но делает её мыльной/размытой: убирает текстуры/тени/эффекты, FPS до 15 и минимальное качество — меньше CPU/GPU/RAM"] = "Keeps the picture visible but makes it very blurry/soft: removes textures/shadows/effects, caps FPS at 15 and sets minimum quality — less CPU/GPU/RAM",
+    ["Убирает все текстуры и материалы (SmoothPlastic), отключает тени/эффекты/постобработку, минимальное качество и FPS до 15 — меньше CPU/GPU/RAM, без размытия"] = "Removes all textures and materials (SmoothPlastic), disables shadows/effects/post-processing, minimum quality and FPS cap 15 — less CPU/GPU/RAM, no blur",
     ["Отдельный Discord-вебхук (https://discord.com/api/webhooks/...) — сообщения уходят в треды по thread_id; если пусто — используется обычный вебхук"] = "Separate Discord webhook (https://discord.com/api/webhooks/...) — messages are routed to threads via thread_id; if empty, the normal webhook is used",
     ["Stealth-режим (антидетект)"] = "Stealth mode (anti-detection)",
     ["Случайные задержки и человекоподобный темп действий, чтобы снижать риск срабатывания античита"] = "Randomized human-like delays to reduce anti-cheat detection risk",
@@ -339,6 +355,7 @@ local EN = {
     ["ID роли — Boxes"] = "Role ID — Boxes",
     ["ID роли — Trash"] = "Role ID — Trash",
     ["ID роли — Legendary"] = "Role ID — Legendary",
+    ["ID роли — Staff"] = "Role ID — Staff",
 }
 
 local function tr(s)
@@ -994,6 +1011,8 @@ Tabs.Favorites = Window:AddTab({ Title = "Избранное", Icon = "star" })
 Tabs.AutoFarm = Window:AddTab({ Title = "АвтоФарм", Icon = "zap" })
 Tabs.ServerHop = Window:AddTab({ Title = "АвтоФарм ServerHop", Icon = "refresh-cw" })
 Tabs.AllItems = Window:AddTab({ Title = "Все предметы", Icon = "grid" })
+Window:CreateSection({ name = "Legit" })
+Tabs.MapInfo = Window:AddTab({ Title = "MapInfo", Icon = "map" })
 Window:CreateSection({ name = "Телепорт" })
 Tabs.Teleports = Window:AddTab({ Title = "Телепорты", Icon = "map-pin" })
 Window:CreateSection({ name = "Сервертаргет" })
@@ -1012,7 +1031,10 @@ local Options = Fluent.Options
 ---------------------------------------------------------------------------
 
 local cfg = {
-    world = true,       -- подписи в мире
+    world = false,      -- подписи в мире (выключены по умолчанию)
+    worldOnlyFav = false, -- подписи в мире только для избранных предметов
+    mapInfo = false,    -- Legit: избранные предметы на игровой карте
+    mapPlayers = false, -- Legit: кнопка Players на игровой карте (все игроки сервера)
     cash = true,        -- денежные пачки в списке
     sort = true,        -- сортировка по дистанции
     maxDist = 250,      -- макс. дистанция подписей в мире (0 = без лимита)
@@ -1040,6 +1062,7 @@ local cfg = {
     stealthMode = true, -- антидетект: случайные задержки вместо ровных интервалов
     stealthFarm = true, -- скрытный автофарм: действия под картой под целью или из сейф-зоны
     jumpEnabled = true, -- авто-прыжок при посадке: если персонаж сел — сразу встаёт
+    lowResource = false, -- минимальное потребление ресурсов: 3D-рендер off, текстуры убраны, FPS 15
     -- Discord ID ролей и тредов (пусто = не использовать; задаются во вкладке «Вебхуки»)
     roleBoxes = "",
     roleFavGems = "",
@@ -1047,6 +1070,7 @@ local cfg = {
     roleTopItems = "",
     roleTrash = "",
     roleLegendary = "",
+    roleStaff = "",
     threadTopItems = "",
     threadFavGems = "",
     threadNonTrash = "",
@@ -1112,6 +1136,21 @@ FS.shipAuto = FS.shipAuto or { ship = nil, thrown = 0, done = nil, cooldown = 0 
 FS.jewelrySkip = FS.jewelrySkip or setmetatable({}, { __mode = "k" })
 FS.jewelryBlown = FS.jewelryBlown or setmetatable({}, { __mode = "k" })
 FS.jewelryRubble = FS.jewelryRubble or { last = nil, tries = 0 }
+
+-- Общий признак «гем/ценность» по названию (для приоритета лута и Gem Cabinet)
+do
+    local GEM_HINTS = {
+        "gem", "diamond", "ruby", "emerald", "sapphire", "topaz", "amethyst",
+        "ring", "crown", "cup", "rollie", "gold", "necklace", "crystal", "valuable", "watch",
+    }
+    function FS.isGemLikeName(name)
+        local n = string.lower(tostring(name or ""))
+        for _, w in ipairs(GEM_HINTS) do
+            if n:find(w, 1, true) then return true end
+        end
+        return false
+    end
+end
 
 ---------------------------------------------------------------------------
 -- DEBUG LOG: постоянный файл ohio_debug.log (только дописывается, не чистится)
@@ -1203,6 +1242,167 @@ do
         "place=" .. tostring(game.PlaceId),
         "job=" .. tostring(game.JobId),
         "ctx=" .. FS.dbgContext())
+end
+
+---------------------------------------------------------------------------
+-- Минимальное потребление ресурсов (Настройки → «Минимальное потребление»)
+-- Отключает 3D-рендер, убирает текстуры/тени/эффекты/постобработку,
+-- ставит минимальное качество графики и FPS-кап. Всё обратимо.
+---------------------------------------------------------------------------
+do
+    local LR = {
+        active = false,
+        saved = {},
+        conn = nil,
+    }
+
+    local function saveSet(obj, prop, val)
+        local okOld, old = pcall(function() return obj[prop] end)
+        if not okOld then return false end
+        if old == val then return false end
+        LR.saved[#LR.saved + 1] = { obj = obj, prop = prop, val = old }
+        local okSet = pcall(function() obj[prop] = val end)
+        if not okSet then
+            table.remove(LR.saved)
+            return false
+        end
+        return true
+    end
+
+    local function strip(d)
+        if not d then return end
+        pcall(function()
+            if d:IsA("BasePart") then
+                saveSet(d, "Material", Enum.Material.SmoothPlastic)
+                saveSet(d, "Reflectance", 0)
+                pcall(function() saveSet(d, "MaterialVariant", "") end)
+            end
+            if d:IsA("Decal") or d:IsA("Texture") then
+                saveSet(d, "Texture", "")
+            elseif d:IsA("SurfaceAppearance") then
+                saveSet(d, "ColorMap", "")
+                saveSet(d, "NormalMap", "")
+                saveSet(d, "MetalnessMap", "")
+                saveSet(d, "RoughnessMap", "")
+            elseif d:IsA("SpecialMesh") then
+                saveSet(d, "TextureId", "")
+            elseif d:IsA("MeshPart") then
+                saveSet(d, "TextureID", "")
+                saveSet(d, "Reflectance", 0)
+            elseif d:IsA("ParticleEmitter") then
+                saveSet(d, "Enabled", false)
+                saveSet(d, "Texture", "")
+            elseif d:IsA("Trail") or d:IsA("Beam") or d:IsA("Fire") or d:IsA("Smoke")
+                or d:IsA("Sparkles") or d:IsA("Highlight") then
+                saveSet(d, "Enabled", false)
+            elseif d:IsA("PointLight") or d:IsA("SpotLight") or d:IsA("SurfaceLight") then
+                saveSet(d, "Enabled", false)
+                saveSet(d, "Shadows", false)
+            elseif d:IsA("PostEffect") then
+                saveSet(d, "Enabled", false)
+            end
+        end)
+    end
+
+    local function setCap(n)
+        pcall(function()
+            local cap = (type(setfpscap) == "function" and setfpscap)
+                or (type(set_fps_cap) == "function" and set_fps_cap)
+            if type(cap) == "function" then cap(n) end
+        end)
+    end
+
+    local function restoreAll()
+        if LR.conn then
+            pcall(function() LR.conn:Disconnect() end)
+            LR.conn = nil
+        end
+        for i = #LR.saved, 1, -1 do
+            local e = LR.saved[i]
+            pcall(function() e.obj[e.prop] = e.val end)
+        end
+        LR.saved = {}
+    end
+
+    function LR.apply(on)
+        on = on == true
+        if LR.active == on then return end
+        local RunService = game:GetService("RunService")
+        local Lighting = game:GetService("Lighting")
+
+        if on then
+            LR.active = true
+            LR.saved = {}
+            setCap(15)
+
+            pcall(function()
+                local s = settings and settings()
+                if s and s.Rendering then
+                    LR.prevQuality = s.Rendering.QualityLevel
+                    LR.hasQuality = true
+                    s.Rendering.QualityLevel = Enum.QualityLevel.Level01
+                end
+            end)
+
+            saveSet(Lighting, "GlobalShadows", false)
+            saveSet(Lighting, "EnvironmentDiffuseScale", 0)
+            saveSet(Lighting, "EnvironmentSpecularScale", 0)
+
+            local terrain = workspace:FindFirstChildOfClass("Terrain")
+            if terrain then
+                pcall(function() saveSet(terrain, "WaterWaveSize", 0) end)
+                pcall(function() saveSet(terrain, "WaterWaveSpeed", 0) end)
+                pcall(function() saveSet(terrain, "WaterReflectance", 0) end)
+                pcall(function() saveSet(terrain, "WaterTransparency", 1) end)
+            end
+
+            for _, d in ipairs(Lighting:GetChildren()) do
+                if d:IsA("PostEffect") then
+                    saveSet(d, "Enabled", false)
+                elseif d:IsA("Atmosphere") then
+                    saveSet(d, "Density", 0)
+                elseif d:IsA("Sky") then
+                    saveSet(d, "StarCount", 0)
+                    saveSet(d, "SunAngularSize", 0)
+                    saveSet(d, "MoonAngularSize", 0)
+                    saveSet(d, "SunTextureId", "")
+                    saveSet(d, "MoonTextureId", "")
+                elseif d:IsA("Clouds") then
+                    saveSet(d, "Coverage", 0)
+                    saveSet(d, "Density", 0)
+                end
+            end
+
+            for _, d in ipairs(workspace:GetDescendants()) do
+                strip(d)
+            end
+            LR.conn = workspace.DescendantAdded:Connect(function(d)
+                if LR.active then strip(d) end
+            end)
+
+            -- 3D-картинка остаётся видимой, но без текстур/материалов/эффектов (без размытия)
+            pcall(function() RunService:Set3dRenderingEnabled(true) end)
+            FS.dbg("LOW_RES", "ENABLED", "saved=", #LR.saved, "materials=removed", "blur=none", "ctx=", FS.dbgContext())
+        else
+            pcall(function() RunService:Set3dRenderingEnabled(true) end)
+            restoreAll()
+            if LR.hasQuality then
+                pcall(function()
+                    local s = settings and settings()
+                    if s and s.Rendering and LR.prevQuality then
+                        s.Rendering.QualityLevel = LR.prevQuality
+                    end
+                end)
+                LR.hasQuality = false
+                LR.prevQuality = nil
+            end
+            setCap(60)
+            LR.active = false
+            FS.dbg("LOW_RES", "DISABLED", "ctx=", FS.dbgContext())
+        end
+    end
+
+    FS.lowResource = LR
 end
 
 -- включённые предметы каталога (persist): синхронизируем с favSet
@@ -1323,12 +1523,14 @@ local function pullTextInputsFromUI()
     if v ~= nil then cfg.notifySecret = v end
     v = readInput("SpyPlayers")
     if v ~= nil then cfg.spyPlayers = v end
+    v = readInput("PickupFilter")
+    if v ~= nil then cfg.filter = tostring(v) end
     -- ID ролей и тредов из вкладки «Вебхуки»
     for _, key in ipairs({
         "ThreadTopItems", "ThreadFavGems", "ThreadNonTrash", "ThreadBoxes",
         "ThreadTrash", "ThreadLegendary", "ThreadStaff", "ThreadPlayerSpy",
         "RoleTopItems", "RoleFavGems", "RoleNonTrash", "RoleBoxes",
-        "RoleTrash", "RoleLegendary",
+        "RoleTrash", "RoleLegendary", "RoleStaff",
     }) do
         local idv = readInput(key)
         if idv ~= nil then
@@ -1618,7 +1820,7 @@ end
 -- константы автофарма
 ---------------------------------------------------------------------------
 
-local HEAL_POS = Vector3.new(1870.46, -45.35, -170.91)     -- точка лечения (HP <= порога) и бездействия
+local HEAL_POS = Vector3.new(1484, -9, 830)     -- точка лечения (HP <= порога) и бездействия
 local GEM_THROW_POS = Vector3.new(1710.67, 14.58, -725.85)  -- точка броска TNT в ювелирке
 local LOWHP_RADIUS = 100    -- радиус подбора избранного у точки лечения
 local THROW_DIST = 40       -- throwDist у TNT
@@ -1662,6 +1864,20 @@ if type(stateApi) == "table" and type(stateApi.onCleanup) == "function" then
 end
 
 genv.__OhioPickups = Window
+
+-- применить сохранённый режим минимального потребления ресурсов сразу при инжекте
+if cfg.lowResource and FS.lowResource then
+    task.defer(function()
+        if not stopped and cfg.lowResource then
+            FS.lowResource.apply(true)
+        end
+    end)
+end
+onCleanup(function()
+    if FS.lowResource then
+        pcall(function() FS.lowResource.apply(false) end)
+    end
+end)
 
 -- Анти-АФК: сразу при инжекте отключаем стандартные Idled-соединения и
 -- эмулируем клик при Idled, чтобы Roblox не кикнул за бездействие
@@ -2183,8 +2399,11 @@ local function refresh()
 
         local seen = {}
         for _, entry in ipairs(list) do
-            seen[entry.model] = true
-            if cfg.world and entry.dist <= (cfg.maxDist > 0 and cfg.maxDist or math.huge) then
+            local showLabel = cfg.world
+                and (not cfg.worldOnlyFav or entry.favorite)
+                and entry.dist <= (cfg.maxDist > 0 and cfg.maxDist or math.huge)
+            if showLabel then
+                seen[entry.model] = true
                 local lbl = labels[entry.model]
                 if not lbl or not lbl.gui.Parent then
                     lbl = makeLabel(entry.model, entry)
@@ -2231,6 +2450,405 @@ addLangHook(function()
     end
     favEmpty.Text = tr("Сейчас ничего из списка на земле нет")
 end)
+
+---------------------------------------------------------------------------
+-- Legit: MapInfo (избранное на игровой карте) + кнопка Players на карте
+---------------------------------------------------------------------------
+
+FS.mapInfoState = FS.mapInfoState or {
+    favFrames = {},
+    playerFrames = {},
+    container = nil,
+    playersToggle = nil,
+    displayMap = nil,
+    playerTemplate = nil,
+    playerIcon = nil,
+    warned = false,
+}
+
+function FS.setupMapInfo()
+    local M = FS.mapInfoState
+    local rs = game:GetService("ReplicatedStorage")
+
+    local function clearFavFrames()
+        for model, rec in pairs(M.favFrames) do
+            if rec and rec.frame then
+                pcall(function() rec.frame:Destroy() end)
+            end
+            M.favFrames[model] = nil
+        end
+    end
+
+    local function clearPlayerFrames()
+        for uid, rec in pairs(M.playerFrames) do
+            if rec and rec.frame then
+                pcall(function() rec.frame:Destroy() end)
+            end
+            M.playerFrames[uid] = nil
+        end
+    end
+
+    local function clearAll()
+        clearFavFrames()
+        clearPlayerFrames()
+        if M.container then
+            pcall(function() M.container:Destroy() end)
+            M.container = nil
+        end
+    end
+
+    local function getDisplayMap()
+        if type(M.displayMap) == "table" then return M.displayMap end
+        local map = {}
+        local models = rs:FindFirstChild("Models")
+        local items = models and models:FindFirstChild("Items")
+        if items then
+            for _, c in ipairs(items:GetChildren()) do
+                local k = norm(c.Name)
+                if map[k] == nil then map[k] = c end
+            end
+        end
+        local ios = workspace:FindFirstChild("ItemsOnSale")
+        if ios then
+            for _, c in ipairs(ios:GetChildren()) do
+                local k = norm(c.Name)
+                if map[k] == nil then map[k] = c end
+            end
+        end
+        M.displayMap = map
+        return map
+    end
+
+    local function markerColor(name)
+        local n = norm(name)
+        if FS.isGemLikeName(name) then return Color3.fromRGB(255, 200, 60) end
+        if n:find("present", 1, true) or n:find("box", 1, true) or n:find("lucky block", 1, true) then
+            return Color3.fromRGB(190, 120, 255)
+        end
+        if n:find("key", 1, true) then return Color3.fromRGB(80, 200, 255) end
+        if n:find("map", 1, true) or n:find("marker", 1, true) then return Color3.fromRGB(100, 230, 150) end
+        if n:find("gun", 1, true) or n:find("glock", 1, true) or n:find("rpg", 1, true)
+            or n:find("rifle", 1, true) or n:find("sniper", 1, true) then
+            return Color3.fromRGB(255, 110, 110)
+        end
+        return Color3.fromRGB(255, 170, 80)
+    end
+
+    local function makeFavMarker(entry, displayMap)
+        local col = markerColor(entry.name)
+        local frame = Instance.new("Frame")
+        frame.Name = "LHFavMap"
+        frame.AnchorPoint = Vector2.new(0.5, 0.5)
+        frame.Size = UDim2.fromOffset(34, 34)
+        frame.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+        frame.BackgroundTransparency = 0.08
+        frame.BorderSizePixel = 0
+        frame.Active = true
+        frame.ZIndex = 8
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = col
+        stroke.Thickness = 2.5
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        stroke.Parent = frame
+
+        local vp = Instance.new("ViewportFrame")
+        vp.Name = "Preview"
+        vp.AnchorPoint = Vector2.new(0.5, 0.5)
+        vp.Position = UDim2.fromScale(0.5, 0.5)
+        vp.Size = UDim2.new(1, -6, 1, -6)
+        vp.BackgroundTransparency = 1
+        vp.Ambient = Color3.fromRGB(220, 220, 230)
+        vp.LightColor = Color3.new(1, 1, 1)
+        vp.LightDirection = Vector3.new(-1, -1, -1)
+        vp.ZIndex = 9
+        vp.Parent = frame
+
+        local label = Instance.new("TextLabel")
+        label.Name = "ItemLabel"
+        label.AnchorPoint = Vector2.new(0.5, 0)
+        label.Position = UDim2.new(0.5, 0, 1, 2)
+        label.Size = UDim2.fromOffset(150, 18)
+        label.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+        label.BackgroundTransparency = 0.15
+        label.BorderSizePixel = 0
+        label.Font = Enum.Font.GothamMedium
+        label.TextSize = 11
+        label.TextColor3 = col
+        label.Text = tostring(entry.name)
+        label.Visible = false
+        label.ZIndex = 12
+        label.Parent = frame
+        Instance.new("UICorner", label).CornerRadius = UDim.new(0, 4)
+
+        local template = displayMap[norm(entry.name)]
+        if not template and entry.model and entry.model:IsA("Model") then
+            template = entry.model
+        end
+        local rendered = false
+        if template then
+            pcall(function()
+                local clone = template:Clone()
+                for _, d in ipairs(clone:GetDescendants()) do
+                    if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript")
+                        or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+                        d:Destroy()
+                    elseif d:IsA("BasePart") then
+                        d.Anchored = true
+                        d.CanCollide = false
+                        d.CanQuery = false
+                        d.CanTouch = false
+                    elseif d:IsA("Light") or d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
+                        pcall(function() d.Enabled = false end)
+                    end
+                end
+                if clone:IsA("Model") then
+                    local wm = Instance.new("WorldModel")
+                    wm.Parent = vp
+                    clone.Parent = wm
+                    local cf, size = clone:GetBoundingBox()
+                    local cam = Instance.new("Camera")
+                    cam.FieldOfView = 45
+                    local dist = math.max(size.Magnitude * 1.25, 2)
+                    cam.CFrame = CFrame.lookAt(cf.Position + Vector3.new(1, 0.6, 1.3).Unit * dist, cf.Position)
+                    cam.Parent = vp
+                    vp.CurrentCamera = cam
+                    rendered = true
+                end
+            end)
+        end
+        if not rendered then
+            local short = tostring(entry.name)
+            if #short > 3 then short = string.sub(short, 1, 3) end
+            local txt = Instance.new("TextLabel")
+            txt.AnchorPoint = Vector2.new(0.5, 0.5)
+            txt.Position = UDim2.fromScale(0.5, 0.5)
+            txt.Size = UDim2.fromScale(1, 1)
+            txt.BackgroundTransparency = 1
+            txt.Font = Enum.Font.GothamBold
+            txt.TextSize = 12
+            txt.TextColor3 = col
+            txt.Text = short
+            txt.ZIndex = 10
+            txt.Parent = frame
+        end
+
+        frame.MouseEnter:Connect(function() label.Visible = true end)
+        frame.MouseLeave:Connect(function() label.Visible = false end)
+        frame.Parent = M.container
+        return frame
+    end
+
+    local iconFn = M.playerIcon
+    if type(iconFn) ~= "function" then
+        local ok, fn = pcall(function()
+            return require(rs.devv).load("playerIcon")
+        end)
+        if ok and type(fn) == "function" then
+            iconFn = fn
+            M.playerIcon = fn
+        end
+    end
+
+    local function ensureMapUi()
+        local pg = LP:FindFirstChild("PlayerGui")
+        local mapGui = pg and pg:FindFirstChild("Map")
+        if not mapGui then return nil end
+        local holder = mapGui:FindFirstChild("Holder")
+        local mapFrame = holder and holder:FindFirstChild("Map")
+        local world = mapFrame and mapFrame:FindFirstChild("World")
+        local panel = world and world:FindFirstChild("Map")
+        if not (holder and world and panel) then return nil end
+        local markers = panel:FindFirstChild("Markers")
+        if not markers then return nil end
+
+        if not M.container or M.container.Parent ~= markers then
+            local old = markers:FindFirstChild("LeanHubMapInfo")
+            if old then pcall(function() old:Destroy() end) end
+            if M.container then pcall(function() M.container:Destroy() end) end
+            local c = Instance.new("Frame")
+            c.Name = "LeanHubMapInfo"
+            c.Size = UDim2.fromScale(1, 1)
+            c.BackgroundTransparency = 1
+            c.BorderSizePixel = 0
+            c.ClipsDescendants = false
+            c.ZIndex = 7
+            c.Parent = markers
+            M.container = c
+            clearFavFrames()
+            clearPlayerFrames()
+        end
+
+        local toggles = panel:FindFirstChild("Toggles")
+        if toggles and (not M.playersToggle or M.playersToggle.Parent ~= toggles) then
+            M.playersToggle = nil
+            local oldToggle = toggles:FindFirstChild("players")
+            if oldToggle then pcall(function() oldToggle:Destroy() end) end
+            local friends = toggles:FindFirstChild("friends")
+            if friends then
+                local t = friends:Clone()
+                t.Name = "players"
+                t:SetAttribute("LeanHubMap", true)
+                t.LayoutOrder = 100
+                t.Size = UDim2.new(0, 110, 1, 0)
+                local lbl = t:FindFirstChild("Label")
+                if lbl then
+                    lbl.Text = "Players"
+                    lbl.Size = UDim2.new(0, 120, 1, 0)
+                end
+                local btn = t:FindFirstChild("Button")
+                if btn and btn:IsA("GuiButton") then
+                    btn.Activated:Connect(function()
+                        cfg.mapPlayers = not cfg.mapPlayers
+                        pcall(function()
+                            local opt = Options and Options.MapPlayers
+                            if opt and opt.SetValue then opt:SetValue(cfg.mapPlayers) end
+                        end)
+                        scheduleConfigSave(0.35)
+                    end)
+                end
+                t.Parent = toggles
+                M.playersToggle = t
+            end
+        end
+        if M.playersToggle then
+            local sel = M.playersToggle:FindFirstChild("Selected")
+            if sel then
+                sel.BackgroundTransparency = cfg.mapPlayers and 0 or 1
+            end
+        end
+        return mapGui, holder, world
+    end
+
+    task.spawn(function()
+        while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
+            local open = false
+            local ok, err = pcall(function()
+                local mapGui, holder, world = ensureMapUi()
+                if not mapGui then return end
+                if holder.Visible ~= true then return end
+                open = true
+                local wx = world.Size.X.Offset
+                local wz = world.Size.Y.Offset
+                if wx <= 0 then wx = 1000 end
+                if wz <= 0 then wz = 1000 end
+                local mapScale = math.max(wx / 2522, wz / 3338)
+                local function project(pos)
+                    return UDim2.new(0.5, (pos.X - 976) * mapScale, 0.5, (pos.Z + 602) * mapScale)
+                end
+
+                if cfg.mapInfo then
+                    local displayMap = getDisplayMap()
+                    local seen = {}
+                    for _, entry in ipairs(collect()) do
+                        if entry.favorite then
+                            local rec = M.favFrames[entry.model]
+                            if not rec or not rec.frame or not rec.frame.Parent then
+                                local frame = makeFavMarker(entry, displayMap)
+                                rec = { frame = frame }
+                                M.favFrames[entry.model] = rec
+                            end
+                            rec.frame.Position = project(entry.pos)
+                            rec.frame.Visible = true
+                            seen[entry.model] = true
+                        end
+                    end
+                    for model, rec in pairs(M.favFrames) do
+                        if not seen[model] then
+                            if rec and rec.frame then pcall(function() rec.frame:Destroy() end) end
+                            M.favFrames[model] = nil
+                        end
+                    end
+                else
+                    clearFavFrames()
+                end
+
+                if cfg.mapPlayers then
+                    local seenP = {}
+                    local template = M.playerTemplate
+                    if not (template and template.Parent) then
+                        local guis = rs:FindFirstChild("Guis")
+                        local markerFolder = guis and guis:FindFirstChild("Markers")
+                        template = markerFolder and markerFolder:FindFirstChild("player")
+                        M.playerTemplate = template
+                    end
+                    if template then
+                        for _, plr in ipairs(Players:GetPlayers()) do
+                            if plr ~= LP then
+                                local char = plr.Character
+                                local part = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+                                if part then
+                                    local uid = plr.UserId
+                                    local rec = M.playerFrames[uid]
+                                    if not rec or not rec.frame or not rec.frame.Parent then
+                                        local frame = template:Clone()
+                                        frame.Name = "LHPlayer_" .. tostring(uid)
+                                        frame.Visible = true
+                                        local img
+                                        if iconFn then
+                                            local iok, res = pcall(iconFn, uid)
+                                            if iok and type(res) == "string" and res ~= "" then img = res end
+                                        end
+                                        if not img then
+                                            img = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(uid)
+                                                .. "&width=150&height=150&format=png"
+                                        end
+                                        pcall(function() frame.Image = img end)
+                                        local un = frame:FindFirstChild("Username")
+                                        if un then
+                                            un.Text = plr.DisplayName
+                                            un.Visible = false
+                                            frame.MouseEnter:Connect(function() un.Visible = true end)
+                                            frame.MouseLeave:Connect(function() un.Visible = false end)
+                                        end
+                                        frame.Parent = M.container
+                                        rec = { frame = frame }
+                                        M.playerFrames[uid] = rec
+                                    end
+                                    rec.frame.AnchorPoint = Vector2.new(0.5, 0.5)
+                                    rec.frame.Position = project(part.Position)
+                                    rec.frame.Visible = true
+                                    rec.frame.ZIndex = 10
+                                    seenP[uid] = true
+                                end
+                            end
+                        end
+                    end
+                    for uid, rec in pairs(M.playerFrames) do
+                        if not seenP[uid] then
+                            if rec and rec.frame then pcall(function() rec.frame:Destroy() end) end
+                            M.playerFrames[uid] = nil
+                        end
+                    end
+                else
+                    clearPlayerFrames()
+                end
+            end)
+            if not ok and not M.warned then
+                M.warned = true
+                warn("[LeanHub] mapinfo: " .. tostring(err))
+            end
+            if not open then
+                clearFavFrames()
+                clearPlayerFrames()
+            end
+            task.wait(open and 0.06 or 0.25)
+        end
+        clearAll()
+        if M.playersToggle then
+            pcall(function() M.playersToggle:Destroy() end)
+            M.playersToggle = nil
+        end
+    end)
+
+    onCleanup(function()
+        clearAll()
+        if M.playersToggle then
+            pcall(function() M.playersToggle:Destroy() end)
+            M.playersToggle = nil
+        end
+    end)
+end
 
 ---------------------------------------------------------------------------
 -- авто-сбор избранного (цикл 4)
@@ -2419,7 +3037,7 @@ end
 -- избранное для фарма: земля (Entities) + лут банка/ювелирки
 -- permanentOnly = true: только постоянное избранное (без временного рождественского)
 local ownsSameKeycard -- оставлено для совместимости (дубли keycard больше не фильтруем)
-local function scanLootRoots(list, permanentOnly)
+local function scanLootRoots(list, permanentOnly, includeSkipped)
     for _, rootName in ipairs(LOOT_ROOTS) do
         local root = workspace:FindFirstChild(rootName)
         if root then
@@ -2443,7 +3061,7 @@ local function scanLootRoots(list, permanentOnly)
                             if fav and permanentOnly and isChristmasTempOnly(name) then
                                 fav = false
                             end
-                            if fav and (skipUntil[model] or 0) <= os.clock()
+                            if fav and (includeSkipped or (skipUntil[model] or 0) <= os.clock())
                                 and not (ownsSameKeycard and ownsSameKeycard(name)) then
                                 local pos = pivotPos(model)
                                 if pos then
@@ -2458,7 +3076,7 @@ local function scanLootRoots(list, permanentOnly)
     end
 end
 
-local function collectFavorites(permanentOnly)
+local function collectFavorites(permanentOnly, includeSkipped)
     local list = {}
     local entities = getEntities()
     if entities then
@@ -2472,7 +3090,7 @@ local function collectFavorites(permanentOnly)
                         fav = false
                     end
                     if fav and not FS.exceptions[norm(name)]
-                        and (skipUntil[model] or 0) <= os.clock()
+                        and (includeSkipped or (skipUntil[model] or 0) <= os.clock())
                         and not (ownsSameKeycard and ownsSameKeycard(name)) then
                         local pos = pivotPos(model)
                         if pos then
@@ -2483,7 +3101,7 @@ local function collectFavorites(permanentOnly)
             end
         end
     end
-    scanLootRoots(list, permanentOnly)
+    scanLootRoots(list, permanentOnly, includeSkipped)
     return list
 end
 
@@ -3138,11 +3756,11 @@ local function bankCash()
     return br and br:FindFirstChild("BankCash") or nil
 end
 
-local function bankLootFavorites()
+local function bankLootFavorites(includeSkipped)
     local list = {}
     local br = workspace:FindFirstChild("BankRobbery")
     if not br then return list end
-    for _, entry in ipairs(collectFavorites()) do
+    for _, entry in ipairs(collectFavorites(nil, includeSkipped)) do
         if entry.model:IsDescendantOf(br) then
             table.insert(list, entry)
         end
@@ -3193,6 +3811,46 @@ local function bankStep()
         FS.dbg("BANK", "vault crack result", "opened=", tostring(opened),
             "doorStill=", tostring(door.Parent ~= nil), "ctx=", FS.dbgContext())
         FS.bank.phase = "loot"
+        return
+    end
+
+    -- ПРИОРИТЕТ после взрыва банка: сначала избранные гемы/предметы внутри банка
+    -- (лутаем по очереди), и только когда их не осталось — собираем деньги.
+    local loot = bankLootFavorites()
+    if #loot > 0 then
+        FS.bank.phase = "loot"
+        -- избранные гемы/ценности первыми, остальное избранное — следом
+        table.sort(loot, function(a, b)
+            local ga, gb = FS.isGemLikeName(a.name) and 0 or 1, FS.isGemLikeName(b.name) and 0 or 1
+            if ga ~= gb then return ga < gb end
+            return (a.pos - playerPos()).Magnitude < (b.pos - playerPos()).Magnitude
+        end)
+        local entry = loot[1]
+        FS.dbg("BANK_LOOT", "prioritized favorite before cash", "item=", entry.name,
+            "remaining=", #loot, "bankCash=", tostring(LP:GetAttribute("bankCash")),
+            "ctx=", FS.dbgContext())
+        if grabEntry(entry, true) then
+            FS.stats.grabbed += 1
+            print("[LeanHub] банк: забрал " .. entry.name)
+            FS.dbg("BANK_LOOT", "grabbed", "item=", entry.name, "ctx=", FS.dbgContext())
+            notifyFavoritePickup(entry.name)
+        else
+            FS.dbg("BANK_LOOT", "grab FAILED", "item=", entry.name, "ctx=", FS.dbgContext())
+            skipUntil[entry.model] = math.max(skipUntil[entry.model] or 0, os.clock() + 8)
+        end
+        return
+    end
+
+    -- если избранный гем в банке есть, но временно в skipUntil — ждём его, деньги не лутаем раньше
+    local rawLoot = bankLootFavorites(true)
+    if #rawLoot > 0 then
+        local e = rawLoot[1]
+        if not FS.bankGemWaitLog or os.clock() >= FS.bankGemWaitLog then
+            FS.bankGemWaitLog = os.clock() + 3
+            FS.dbg("BANK_LOOT", "waiting skipped favorite gem before cash", "item=", e.name,
+                "skipLeft=", string.format("%.1f", math.max(0, (skipUntil[e.model] or 0) - os.clock())),
+                "ctx=", FS.dbgContext())
+        end
         return
     end
 
@@ -3301,23 +3959,6 @@ local function bankStep()
             FS.bank.phase = "vault"
             FS.bank.presses = 0
             FS.bank.lastCash = nil
-        end
-        return
-    end
-
-    -- фаза 3: избранное внутри банка
-    local loot = bankLootFavorites()
-    if #loot > 0 then
-        FS.bank.phase = "loot"
-        local entry = loot[1]
-        if grabEntry(entry, true) then
-            FS.stats.grabbed += 1
-            print("[LeanHub] банк: забрал " .. entry.name)
-            FS.dbg("BANK_LOOT", "grabbed", "item=", entry.name, "ctx=", FS.dbgContext())
-            notifyFavoritePickup(entry.name)
-        else
-            FS.dbg("BANK_LOOT", "grab FAILED", "item=", entry.name, "ctx=", FS.dbgContext())
-            skipUntil[entry.model] = math.max(skipUntil[entry.model] or 0, os.clock() + 8)
         end
         return
     end
@@ -4108,13 +4749,13 @@ do
             or n:sub(-4) == "ring" or n:find(" ring", 1, true) ~= nil
         if isChristmasTempOnly(itemName) or (not inPermanentFavs and tempByName) then
             add(cfg.roleTrash)
-            return finish(), false, cfgId("threadTrash")
+            return finish(), false, cfgId("threadTrash"), 0x808080 -- trash: серый
         end
 
         -- Боксы автооткрытия (Component Box / Present / Lucky Block): только @Boxes.
         if isAutoOpenBoxName(itemName) then
             add(cfg.roleBoxes)
-            return finish(), false, cfgId("threadBoxes")
+            return finish(), false, cfgId("threadBoxes"), 0x9B59B6 -- boxes: фиолетовый
         end
 
         -- Постоянное (не временное) избранное: @Fav_gems_ping для гемов/ценностей,
@@ -4134,14 +4775,45 @@ do
         else
             threadId = cfgId("threadNonTrash")
         end
-        return finish(), isSpecial, threadId
+        local color
+        if isSpecial then
+            color = 0xFF0000      -- Top Items: красный
+        elseif isGemFav then
+            color = 0xFF69B4      -- Fav Gems: розовый
+        else
+            color = 0x8B4513      -- Non-trash: коричневый
+        end
+        return finish(), isSpecial, threadId, color
     end
+end
+
+function FS.discordWebhookPayload(content, tts, color)
+    local text = tostring(content or "")
+    local display, ping = text:match("^(.-)\n(||[^\n]+||)%s*$")
+    if not display then
+        display = text
+        ping = nil
+    end
+    local payload = {
+        embeds = { {
+            description = display,
+            color = tonumber(color) or 15844367,
+        } },
+        allowed_mentions = { parse = { "roles" } },
+    }
+    if ping and ping ~= "" then
+        payload.content = ping
+    end
+    if tts == true then
+        payload.tts = true
+    end
+    return payload
 end
 
 local webhookBusy = false
 local webhookQueue = {}
 
-local function dispatchWebhook(content, tts, threadId)
+local function dispatchWebhook(content, tts, threadId, color)
     local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
     local threadReady = threadUrl:match("^https?://[%w%.%-:]+/api/webhooks/%d+/[%w_%-]+") ~= nil
     local useThread = threadReady and type(threadId) == "string" and threadId ~= ""
@@ -4155,9 +4827,10 @@ local function dispatchWebhook(content, tts, threadId)
         if not notifyUrlReady() then return end
         url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
     end
-    local entry = { content = content, tts = tts == true, url = url }
+    local entry = { content = content, tts = tts == true, url = url, color = color }
     FS.dbg("WEBHOOK", "queue", "tts=", tostring(tts == true), "threadId=", tostring(threadId),
-        "useThread=", tostring(useThread), "content=", string.sub(tostring(content), 1, 500))
+        "color=", tostring(color), "useThread=", tostring(useThread),
+        "content=", string.sub(tostring(content), 1, 500))
     if webhookBusy then
         table.insert(webhookQueue, entry)
         return
@@ -4165,17 +4838,21 @@ local function dispatchWebhook(content, tts, threadId)
     webhookBusy = true
     task.spawn(function()
         local HttpService = game:GetService("HttpService")
-        local function send(msg, useTts, targetUrl)
-            local payload = {
-                content = msg,
-                allowed_mentions = { parse = { "roles" } },
-            }
-            if useTts then
-                payload.tts = true
-            end
-            if cfg.notifySecret and cfg.notifySecret ~= ""
-                and not targetUrl:find("/api/webhooks/", 1, true) then
-                payload.secret = cfg.notifySecret
+        local function send(msg, useTts, targetUrl, embedColor)
+            local payload
+            if targetUrl:find("/api/webhooks/", 1, true) then
+                payload = FS.discordWebhookPayload(msg, useTts, embedColor)
+            else
+                payload = {
+                    content = msg,
+                    allowed_mentions = { parse = { "roles" } },
+                }
+                if useTts then
+                    payload.tts = true
+                end
+                if cfg.notifySecret and cfg.notifySecret ~= "" then
+                    payload.secret = cfg.notifySecret
+                end
             end
             local body = HttpService:JSONEncode(payload)
             local reqFn = request or http_request or syn_request
@@ -4205,11 +4882,11 @@ local function dispatchWebhook(content, tts, threadId)
                 FS.dbg("WEBHOOK", "sent ok (PostAsync)", "tts=", tostring(useTts))
             end
         end
-        send(entry.content, entry.tts, entry.url)
+        send(entry.content, entry.tts, entry.url, entry.color)
         task.wait(1)
         while #webhookQueue > 0 do
             local nextEntry = table.remove(webhookQueue, 1)
-            send(nextEntry.content, nextEntry.tts, nextEntry.url)
+            send(nextEntry.content, nextEntry.tts, nextEntry.url, nextEntry.color)
             task.wait(1)
         end
         webhookBusy = false
@@ -4217,7 +4894,7 @@ local function dispatchWebhook(content, tts, threadId)
 end
 
 local function notifyFavoritePickup(itemName)
-    local suffix, isSpecial, threadId = favoriteWebhookPingSuffix(itemName)
+    local suffix, isSpecial, threadId, color = favoriteWebhookPingSuffix(itemName)
     local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
     local threadReady = threadUrl:match("^https?://[%w%.%-:]+/api/webhooks/%d+/[%w_%-]+") ~= nil
     if not cfg.webhook and not threadReady then return end
@@ -4229,9 +4906,9 @@ local function notifyFavoritePickup(itemName)
     content = content .. suffix
     FS.dbg("FAV_PICKUP", "notify", "item=", tostring(itemName), "farmType=", farmType,
         "isSpecial=", tostring(isSpecial), "threadId=", tostring(threadId),
-        "suffix=", tostring(suffix), "ctx=", FS.dbgContext())
+        "color=", tostring(color), "suffix=", tostring(suffix), "ctx=", FS.dbgContext())
     -- предметы из особого списка: всё сообщение отправляется как TTS (/tts)
-    dispatchWebhook(content, isSpecial == true, threadId)
+    dispatchWebhook(content, isSpecial == true, threadId, color)
 end
 
 ---------------------------------------------------------------------------
@@ -4278,10 +4955,10 @@ Signal._leanhubHandleCaseDrop = function(caseName, success, info)
     )
     local legRole = tostring(cfg.roleLegendary or ""):match("^%s*(.-)%s*$") or ""
     if legRole ~= "" then
-        content = content .. "\n||<@&" .. legRole .. "||"
+        content = content .. "\n||<@&" .. legRole .. ">||"
     end
     local legThread = tostring(cfg.threadLegendary or ""):match("^%s*(.-)%s*$") or ""
-    dispatchWebhook(content, false, legThread ~= "" and legThread or nil)
+    dispatchWebhook(content, false, legThread ~= "" and legThread or nil, 0xFF8000) -- legendary: оранжевый
     print(string.format("[LeanHub] выпал легендарный скин: %s — %s (%s)",
         skinDisplay, weaponName, displayCaseName))
     FS.dbg("LEGENDARY_DROP", "case=", displayCaseName, "skin=", skinDisplay,
@@ -4318,11 +4995,16 @@ end)
 ---------------------------------------------------------------------------
 FS.staffAlertContent = function(plr, role)
     local profile = "https://www.roblox.com/users/" .. tostring(plr.UserId) .. "/profile"
-    return string.format(
-        "👩‍⚖️ Staff detected!\n==================\n👤 Player: %s\n🕵️‍♂️ Staff Name: %s\n⚙️ Staff UserID: %s\n🎖️ Staff Role: %s\n📋 Staff Profile: [%s](%s)\n⌛ Time: <t:%d:R>\n🆔 ID: %s",
+    local content = string.format(
+        "👩‍⚖️ Staff detected!\n==================\n👤 Player: %s\n🕵️‍♂️ Staff Name: %s\n⚙️ Staff UserID: %s\n🎖️ Staff Role: %s\n🔗 Staff Profile: %s\n⌛ Time: <t:%d:R>\n🆔 JobID: %s",
         LP.Name, tostring(plr.Name), tostring(plr.UserId), tostring(role),
-        tostring(plr.Name), profile, os.time(), game.JobId
+        profile, os.time(), game.JobId
     )
+    local staffPing = tostring(cfg.roleStaff or ""):match("^%s*(.-)%s*$") or ""
+    if staffPing ~= "" then
+        content = content .. "\n||<@&" .. staffPing .. ">||"
+    end
+    return content
 end
 
 task.spawn(function()
@@ -4494,19 +5176,9 @@ Content Creator|2406878288|xXYORUXx07
                                 local HttpService = game:GetService("HttpService")
                                 local payload
                                 if url:find("/api/webhooks/", 1, true) then
-                                    -- в обычном сообщении Discord не рендерит [ник](ссылка) — шлём embed,
-                                    -- в embed ник кликабельный и ведёт на профиль
-                                    payload = {
-                                        embeds = { {
-                                            description = content,
-                                            color = 15844367,
-                                        } },
-                                        allowed_mentions = { parse = { "roles" } },
-                                    }
+                                    payload = FS.discordWebhookPayload(content, false, 0xF1C40F) -- staff: жёлтый
                                 else
-                                    -- бот/простой вебхук: без markdown-ссылки, чтобы не было сырого [url](url)
-                                    local plain = content:gsub("%[([^%]]+)%]%(([^%)]+)%)", "%1 — %2")
-                                    payload = { content = plain }
+                                    payload = { content = content }
                                     if cfg.notifySecret and cfg.notifySecret ~= "" then
                                         payload.secret = cfg.notifySecret
                                     end
@@ -4590,13 +5262,24 @@ do
             local hum = char and char:FindFirstChildOfClass("Humanoid")
             if not (hum and hum.Health > 0) then break end
             local pp = playerPos()
-            local bestEntry, bestDist
+            local bestEntry, bestDist, bestIsGem
+            local brFolder = workspace:FindFirstChild("BankRobbery")
+            local bankLocked = brFolder ~= nil and brFolder:FindFirstChild("VaultDoor") ~= nil
             for _, entry in ipairs(collectFavorites(true)) do
                 if (skipUntil[entry.model] or 0) <= os.clock() then
-                    local d = (entry.pos - pp).Magnitude
-                    if not bestDist or d < bestDist then
-                        bestEntry = entry
-                        bestDist = d
+                    -- пока хранилище банка закрыто — не лезем к избранному внутри банка,
+                    -- сначала банк должен взорвать хранилище; после взрыва лутаем гемы до денег
+                    local inLockedBank = bankLocked and brFolder and entry.model:IsDescendantOf(brFolder)
+                    if not inLockedBank then
+                        local isGem = FS.isGemLikeName(entry.name)
+                        local d = (entry.pos - pp).Magnitude
+                        if not bestEntry
+                            or (isGem and not bestIsGem)
+                            or (isGem == bestIsGem and d < bestDist) then
+                            bestEntry = entry
+                            bestDist = d
+                            bestIsGem = isGem
+                        end
                     end
                 end
             end
@@ -4980,8 +5663,56 @@ do
         return false, "no_reply"
     end
 
+    -- Любимые гемы, которые ещё лежат в мире/банке/ювелирке и не подобраны:
+    -- пока они есть, в Gem Cabinet ничего не складываем (сначала лут всех гемов).
+    local function pendingWorldFavoriteGem()
+        local ok, list = pcall(collectFavorites, true)
+        if ok and type(list) == "table" then
+            for _, e in ipairs(list) do
+                if FS.isGemLikeName(e.name) then return e end
+            end
+        end
+        local gr = workspace:FindFirstChild("GemRobbery")
+        local cases = gr and gr:FindFirstChild("JewelryCases")
+        if cases then
+            for _, groupName in ipairs({"HighYieldSpawns", "LowYieldSpawns"}) do
+                local group = cases:FindFirstChild(groupName)
+                if group then
+                    for _, caseModel in ipairs(group:GetChildren()) do
+                        if caseModel:IsA("Model") then
+                            for _, d in ipairs(caseModel:GetChildren()) do
+                                if d:IsA("Model") and d.Name ~= "Case" and d.Name ~= "Glass" then
+                                    local nm = d:GetAttribute("itemName") or d.Name
+                                    if (FS.jewelrySkip[d] or 0) <= os.clock()
+                                        and not isChristmasTempOnly(nm)
+                                        and isFavoriteEntry(d, nm)
+                                        and FS.isGemLikeName(nm) then
+                                        return { name = nm, pos = pivotPos(d) or Vector3.zero }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
     FS.autoStoreGemsStep = function()
         if not cfg.autoStoreGems then return false end
+        -- сначала подбираем ВСЕ избранные гемы (мир/банк/ювелирка), только потом кладём в Gem Cabinet
+        local pending = pendingWorldFavoriteGem()
+        if pending then
+            if not FS.gemStoreWaitLog or os.clock() >= FS.gemStoreWaitLog then
+                FS.gemStoreWaitLog = os.clock() + 5
+                FS.dbg("GEM_STORE", "wait: favorite gems still pending in world/bank",
+                    "pending=", tostring(pending.name),
+                    "pos=", string.format("%.1f,%.1f,%.1f", pending.pos.X, pending.pos.Y, pending.pos.Z),
+                    "ctx=", FS.dbgContext())
+            end
+            return false
+        end
         -- 1) есть ли постоянный избранный гем/ринг в инвентаре
         local candidates = findInventoryFavoriteGems()
         if #candidates == 0 then return false end
@@ -5618,14 +6349,13 @@ do
                         rstate.tries = 0
                         break
                     end
-                    if attempts >= 10 then
+                    if attempts >= 6 then
                         rubbleFails += 1
                         FS.jewelryRubbleFails = rubbleFails
                         rstate.last = nil
                         rstate.tries = 0
-                        -- авто-фикс: пауза поменьше и на следующей серии — видимая позиция для броска
                         FS.cooldown.jewelry = os.clock() + 5
-                        print("[LeanHub] ювелирка: rubbles не разрушаются — пауза 5 c, затем другой способ броска")
+                        print("[LeanHub] ювелирка: rubbles не разрушаются — пауза 5 c")
                         FS.dbg("JEWELRY_RUBBLE", "FAILED series", "attempts=", attempts,
                             "seriesFails=", rubbleFails,
                             "rubble=", string.format("%.1f,%.1f,%.1f", cur.pos.X, cur.pos.Y, cur.pos.Z),
@@ -5661,22 +6391,9 @@ do
 
                     attempts += 1
                     rstate.tries = attempts
-                    -- скрытно под картой; после 2 неудачных скрытных бросков — видимый фолбэк (авто-фикс),
-                    -- потому что TNT из-под пола часто взрывается о перекрытие и не достаёт rubbles
-                    local useVisible = rubbleFails >= 1 or attempts >= 3 or not (FS.stealth and FS.stealth.isEnabled())
-                    if useVisible and attempts == 3 and rubbleFails == 0 then
-                        print("[LeanHub] ювелирка: TNT из-под карты не достаёт rubbles — авто-фикс: бросаю с видимой позиции")
-                        FS.dbg("JEWELRY_RUBBLE", "AUTO-FIX: switching to visible throw position after 2 stealth fails",
-                            "rubble=", string.format("%.1f,%.1f,%.1f", cur.pos.X, cur.pos.Y, cur.pos.Z),
-                            "ctx=", FS.dbgContext())
-                    end
-                    if useVisible then
-                        TP.go(cur.pos, { offset = 18, face = cur.pos })
-                        task.wait(0.5)
-                    else
-                        FS.stealth.hideAt(cur.pos, 18)
-                        task.wait(0.55)
-                    end
+                    -- взрываем ювелирку БЕЗ ваниша/из-под карты: обычная видимая позиция в 18 студах
+                    TP.go(cur.pos, { offset = 18, face = cur.pos })
+                    task.wait(0.5)
                     if stopped or dead() or healthLow() then break end
                     -- если гемы уже появились, пока телепортировались — не тратим TNT
                     if jewelryHighYieldHasGems() then
@@ -5692,10 +6409,11 @@ do
                     local tntAmmo = "?"
                     pcall(function() tntAmmo = tostring(tnt.ammoManager and tnt.ammoManager.ammo) end)
                     FS.dbg("JEWELRY_RUBBLE", "throw attempt", "n=", attempts,
-                        "strategy=", useVisible and "visible18" or "stealth18",
+                        "strategy=visible18_no_vanish",
                         "tntAmmo=", tntAmmo, "money=", FS.dbgMoney(),
                         "rubble=", string.format("%.1f,%.1f,%.1f", cur.pos.X, cur.pos.Y, cur.pos.Z),
                         "ctx=", FS.dbgContext())
+                    local throwAt = os.clock()
                     local okThrow = throwTNTAt(cur.pos)
                     if okThrow then
                         if tnt.ammoManager and (tonumber(tnt.ammoManager.ammo) or 0) <= 0 then
@@ -5707,9 +6425,9 @@ do
                         print("[LeanHub] ювелирка: не удалось бросить TNT в rubbles")
                         FS.dbg("JEWELRY_RUBBLE", "throw returned false", "n=", attempts, "ctx=", FS.dbgContext())
                     end
-                    -- остаёмся возле камней и ждём появления гемов в HighYieldSpawns
-                    local deadline = os.clock() + 2.5
-                    while os.clock() < deadline and not stopped and alive() do
+                    -- КД 5 секунд после предыдущего броска; ждём и следим за появлением гемов
+                    local cooldownUntil = throwAt + 5
+                    while os.clock() < cooldownUntil and not stopped and alive() do
                         task.wait(0.1)
                         if jewelryHighYieldHasGems() then break end
                         if healthLow() or dead() then break end
@@ -5722,10 +6440,12 @@ do
                         rstate.tries = 0
                         print(string.format("[LeanHub] ювелирка: rubbles взорваны с %d попытки — гемы появились в HighYield", attempts))
                         FS.dbg("JEWELRY_RUBBLE", "DESTROYED", "attempts=", attempts,
-                            "strategy=", useVisible and "visible18" or "stealth18", "ctx=", FS.dbgContext())
+                            "strategy=visible18_no_vanish", "ctx=", FS.dbgContext())
                         break
                     end
-                    -- гемы не появились — значит TNT не сработал/не долетел: кидаем ещё
+                    -- гемы не появились — выждем остаток КД 5 c и кидаем ещё
+                    local left = math.max(0, cooldownUntil - os.clock())
+                    if left > 0 then task.wait(left) end
                 end
                 FS.cooldown.jewelry = os.clock() + 0.5
                 return
@@ -6309,18 +7029,22 @@ local function spySendWebhook(plr)
         return false
     end
     local content = string.format(
-        "💢 Target detected!\n======================\n👤 Bot UserName: %s\n🤡 Target UserName: %s\n🖥️ Target DisplayName: %s\n🎮Target RobloxProfile: [%s](https://www.roblox.com/users/%d/profile)\n⌛ Time: <t:%d:R>\n🆔 JobID: %s",
-        plr.Name, LP.Name, plr.Name, plr.DisplayName, plr.Name, plr.UserId, os.time(), game.JobId
+        "🎯 Target detected!\n==================\n👤 Bot: %s\n🕵️ Target: %s\n🏷️ DisplayName: %s\n🔗 Profile: https://www.roblox.com/users/%d/profile\n⌛ Time: <t:%d:R>\n🆔 JobID: %s",
+        LP.Name, plr.Name, plr.DisplayName, plr.UserId, os.time(), game.JobId
     )
     local reqFn = request or http_request or syn_request
     if type(reqFn) ~= "function" then
         warn("[LeanHub] spy webhook: request() недоступен")
         return false
     end
-    local payload = { content = content }
-    if type(secret) == "string" and secret ~= ""
-        and not url:find("/api/webhooks/", 1, true) then
-        payload.secret = secret
+    local payload
+    if url:find("/api/webhooks/", 1, true) then
+        payload = FS.discordWebhookPayload(content, false, 0x8B0000) -- player spy: тёмно-красный
+    else
+        payload = { content = content }
+        if type(secret) == "string" and secret ~= "" then
+            payload.secret = secret
+        end
     end
     local body = game:GetService("HttpService"):JSONEncode(payload)
     local ok, res = pcall(function()
@@ -6601,10 +7325,11 @@ Tabs.Pickups:AddInput("PickupFilter", {
     Title = "Поиск",
     Description = "Фильтр по названию",
     Placeholder = "например: gold",
-    Default = "",
+    Default = cfg.filter or "",
     Finished = false,
     Callback = function(value)
         cfg.filter = tostring(value or "")
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -6646,9 +7371,14 @@ table.remove(L10N.paragraphs)
 Tabs.Favorites:AddToggle("AutoFav", {
     Title = "Авто-сбор избранного",
     Description = "Каждые N секунд искать и забирать (E)",
-    Default = false,
+    Default = cfg.autoFav == true,
     Callback = function(state)
         cfg.autoFav = state
+        local hopFav = Options and Options.HopFavorites
+        if hopFav and hopFav.Value ~= state and hopFav.SetValue then
+            pcall(function() hopFav:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
         Fluent:Notify({
             Title = "Авто-сбор",
             Content = state and string.format(L("включён, проверка каждые %s c", "enabled, checking every %s s"), tostring(cfg.interval)) or tr("выключен"),
@@ -6663,6 +7393,7 @@ Tabs.Favorites:AddToggle("AutoFavTeleport", {
     Default = true,
     Callback = function(state)
         cfg.autoTeleport = state
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -6748,45 +7479,62 @@ Tabs.AutoFarm:AddToggle("IndependentFavorites", {
 Tabs.AutoFarm:AddToggle("AutoStoreGems", {
     Title = "Авто-складывание гемов",
     Description = "Постоянные избранные гемы и кольца складывать в Gem Cabinet дома",
-    Default = true,
+    Default = cfg.autoStoreGems == true,
     Callback = function(state)
         cfg.autoStoreGems = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("FarmBank", {
     Title = "Банк",
     Description = "Деньги, хранилище (TNT), лут",
-    Default = true,
+    Default = cfg.farmBank == true,
     Callback = function(state)
         cfg.farmBank = state
+        local hopBank = Options and Options.HopBank
+        if hopBank and hopBank.Value ~= state and hopBank.SetValue then
+            pcall(function() hopBank:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("FarmJewelry", {
     Title = "Ювелирка",
     Description = "Rubbles — TNT; любимые гемы из витрин: стекло 1 ударом, телепорт и сбор",
-    Default = true,
+    Default = cfg.farmJewelry == true,
     Callback = function(state)
         cfg.farmJewelry = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("FarmSafe", {
     Title = "Сейфы и сундуки",
     Description = "Отмычки покупаются сами",
-    Default = true,
+    Default = cfg.farmSafe == true,
     Callback = function(state)
         cfg.farmSafe = state
+        local hopSafe = Options and Options.HopSafe
+        if hopSafe and hopSafe.Value ~= state and hopSafe.SetValue then
+            pcall(function() hopSafe:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("FarmCash", {
     Title = "Деньги с пола",
     Description = "Пачки дороже суммы ниже",
-    Default = true,
+    Default = cfg.farmCash == true,
     Callback = function(state)
         cfg.farmCash = state
+        local hopMoney = Options and Options.HopMoney
+        if hopMoney and hopMoney.Value ~= state and hopMoney.SetValue then
+            pcall(function() hopMoney:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -6795,44 +7543,48 @@ Tabs.AutoFarm:AddSlider("MinCash", {
     Description = "Собирать пачки дороже этой суммы ($)",
     Min = 0,
     Max = 10000,
-    Default = 500,
+    Default = cfg.minCash or 500,
     Rounding = 0,
     Callback = function(value)
         cfg.minCash = value
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("FarmTreasureMap", {
     Title = "Авто Treasure Map",
     Description = "Достать карту, взять в руку и мгновенно выкопать все клады",
-    Default = true,
+    Default = cfg.farmTreasureMap == true,
     Callback = function(state)
         cfg.farmTreasureMap = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("AutoUseBoxes", {
     Title = "Юзать Component Box",
     Description = "Сразу открывать подобранные ящики",
-    Default = false,
+    Default = cfg.autoUseBoxes == true,
     Callback = function(state)
         cfg.autoUseBoxes = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("AutoBlowShip", {
     Title = "Автовзрыв корабля",
     Description = "25 TNT в пиратский корабль (TNT докупается сам); нет корабля — цикл пропускается",
-    Default = true,
+    Default = cfg.autoBlowShip ~= false,
     Callback = function(state)
         cfg.autoBlowShip = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.AutoFarm:AddToggle("ChristmasMode", {
     Title = "Рождественский режим",
     Description = "Автовыполнение активных квестов Christmas Event",
-    Default = false,
+    Default = cfg.christmasMode == true,
     Callback = function(state)
         cfg.christmasMode = state
         if not state then
@@ -6847,6 +7599,7 @@ Tabs.AutoFarm:AddToggle("ChristmasMode", {
         if hopToggle and hopToggle.Value ~= state and hopToggle.SetValue then
             pcall(function() hopToggle:SetValue(state == true) end)
         end
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -6855,10 +7608,11 @@ Tabs.AutoFarm:AddSlider("MinGingerbread", {
     Description = "С какого количества печенек собирать их на полу (🍪)",
     Min = 0,
     Max = 10000,
-    Default = cfg.minGingerbread,
+    Default = cfg.minGingerbread or 100,
     Rounding = 0,
     Callback = function(value)
         cfg.minGingerbread = value
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -6874,10 +7628,11 @@ Tabs.AutoFarm:AddSlider("FarmHP", {
     Description = "Уходим лечиться при HP ниже порога",
     Min = 10,
     Max = 90,
-    Default = 50,
+    Default = cfg.hpThreshold or 50,
     Rounding = 0,
     Callback = function(value)
         cfg.hpThreshold = value
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7179,6 +7934,63 @@ Tabs.Teleports:AddButton({
     end,
 })
 
+Tabs.Teleports:AddButton({
+    Title = "Дилер (Black Market)",
+    Description = "К NPC-дилеру скупщика под картой",
+    Callback = function()
+        local bm = workspace:FindFirstChild("BlackMarket")
+        local dealer = bm and bm:FindFirstChild("Dealer")
+        local part = dealer and (dealer.PrimaryPart or dealer:FindFirstChildWhichIsA("BasePart", true))
+        if part then
+            local zpos = part.Position.Z + 10
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            if LP.Character then
+                params.FilterDescendantsInstances = { LP.Character }
+            end
+            local hit = workspace:Raycast(Vector3.new(part.Position.X, part.Position.Y + 6, zpos), Vector3.new(0, -30, 0), params)
+            local floorY = (hit and hit.Position.Y) or (part.Position.Y - 3)
+            local target = Vector3.new(part.Position.X, floorY, zpos)
+            if TP.go(target, { up = 2.8, face = part.Position }) then
+                Fluent:Notify({ Title = "Телепорт", Content = "Дилер (Black Market)", Duration = 1.5 })
+            else
+                Fluent:Notify({ Title = "Телепорт", Content = "Дилер не найден", Duration = 2 })
+            end
+        else
+            Fluent:Notify({ Title = "Телепорт", Content = "Дилер не найден", Duration = 2 })
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- UI: Legit / MapInfo
+---------------------------------------------------------------------------
+
+Tabs.MapInfo:AddParagraph({
+    Title = "MapInfo",
+    Content = "Легитные функции: информация на игровой карте — избранные предметы и все игроки сервера.",
+})
+
+Tabs.MapInfo:AddToggle("MapInfo", {
+    Title = "Избранное на карте",
+    Description = "Показывать иконки/модели избранных предметов на игровой карте в их точках",
+    Default = cfg.mapInfo == true,
+    Callback = function(state)
+        cfg.mapInfo = state == true
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.MapInfo:AddToggle("MapPlayers", {
+    Title = "Игроки на карте (Players)",
+    Description = "Кнопка Players рядом с Friends / Clan / Locations — показывает всех игроков сервера",
+    Default = cfg.mapPlayers == true,
+    Callback = function(state)
+        cfg.mapPlayers = state == true
+        scheduleConfigSave(0.35)
+    end,
+})
+
 ---------------------------------------------------------------------------
 -- UI: АвтоФарм ServerHop
 ---------------------------------------------------------------------------
@@ -7199,47 +8011,67 @@ Tabs.ServerHop:AddParagraph({
 Tabs.ServerHop:AddToggle("HopBank", {
     Title = "Брать: банк",
     Description = "Вскрытие и деньги банка",
-    Default = hopUi.bank,
+    Default = hopUi.bank == true,
     Callback = function(state)
         hopUi.bank = state
         cfg.farmBank = state
+        local farm = Options and Options.FarmBank
+        if farm and farm.Value ~= state and farm.SetValue then
+            pcall(function() farm:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.ServerHop:AddToggle("HopSafe", {
     Title = "Брать: сейфы",
     Description = "Все сейфы на входе в фазу",
-    Default = hopUi.safes,
+    Default = hopUi.safes == true,
     Callback = function(state)
         hopUi.safes = state
         cfg.farmSafe = state
+        local farm = Options and Options.FarmSafe
+        if farm and farm.Value ~= state and farm.SetValue then
+            pcall(function() farm:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.ServerHop:AddToggle("HopMoney", {
     Title = "Брать: деньги с пола",
     Description = "Пачки дороже «Мин. сумма пачки»",
-    Default = hopUi.money,
+    Default = hopUi.money == true,
     Callback = function(state)
         hopUi.money = state
         cfg.farmCash = state
+        local farm = Options and Options.FarmCash
+        if farm and farm.Value ~= state and farm.SetValue then
+            pcall(function() farm:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.ServerHop:AddToggle("HopFavorites", {
     Title = "Брать: избранное",
     Description = "Предметы из галочек каталога",
-    Default = hopUi.favorites,
+    Default = hopUi.favorites == true,
     Callback = function(state)
         hopUi.favorites = state
         cfg.autoFav = state
+        local fav = Options and Options.AutoFav
+        if fav and fav.Value ~= state and fav.SetValue then
+            pcall(function() fav:SetValue(state) end)
+        end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.ServerHop:AddToggle("HopChristmas", {
     Title = "Рождественский режим",
     Description = "Ломать подарки, выполнять квесты Christmas Event и собирать награды на каждом сервере",
-    Default = hopUi.christmas,
+    Default = hopUi.christmas == true,
     Callback = function(state)
         hopUi.christmas = state
         cfg.christmasMode = state
@@ -7247,6 +8079,7 @@ Tabs.ServerHop:AddToggle("HopChristmas", {
         if amToggle and amToggle.Value ~= state and amToggle.SetValue then
             pcall(function() amToggle:SetValue(state == true) end)
         end
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7259,6 +8092,7 @@ Tabs.ServerHop:AddSlider("HopChristmasSec", {
     Rounding = 0,
     Callback = function(value)
         cfg.hopChristmasSec = value
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7267,10 +8101,11 @@ Tabs.ServerHop:AddSlider("HopFavSec", {
     Description = "Активных секунд поиска перед хопом",
     Min = 5,
     Max = 120,
-    Default = cfg.hopFavSec,
+    Default = cfg.hopFavSec or 13,
     Rounding = 0,
     Callback = function(value)
         cfg.hopFavSec = value
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7279,10 +8114,11 @@ Tabs.ServerHop:AddSlider("HopMinAway", {
     Description = "Хоп только туда, где не был столько минут",
     Min = 0,
     Max = 60,
-    Default = cfg.hopMinAway,
+    Default = cfg.hopMinAway or 10,
     Rounding = 0,
     Callback = function(value)
         cfg.hopMinAway = value
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7291,10 +8127,11 @@ Tabs.ServerHop:AddSlider("HopRetry", {
     Description = "Если подходящего сервера нет — ждать и повторять",
     Min = 10,
     Max = 300,
-    Default = cfg.hopRetry,
+    Default = cfg.hopRetry or 20,
     Rounding = 0,
     Callback = function(value)
         cfg.hopRetry = value
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7544,6 +8381,7 @@ local function makeCatalogRow(item, displayModel, order)
         end
         paint()
         refreshCatalogHeader()
+        scheduleConfigSave(0.35)
     end)
 
     makePreview(row, displayModel)
@@ -7626,6 +8464,7 @@ Tabs.PlayerSpy:AddInput("SpyPlayers", {
     Finished = true,
     Callback = function(value)
         cfg.spyPlayers = tostring(value or "")
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -7634,19 +8473,21 @@ Tabs.PlayerSpy:AddSlider("SpyInterval", {
     Description = "Пауза на сервере перед проверкой игроков и хопом",
     Min = 1,
     Max = 120,
-    Default = cfg.spyInterval,
+    Default = cfg.spyInterval or 10,
     Rounding = 0,
     Callback = function(value)
         cfg.spyInterval = value
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.PlayerSpy:AddToggle("SpyWebhook", {
     Title = "Уведомлять на вебхук",
     Description = "Отправлять сообщение в Discord при обнаружении игрока",
-    Default = cfg.spyWebhook,
+    Default = cfg.spyWebhook == true,
     Callback = function(state)
         cfg.spyWebhook = state
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9602,13 +10443,14 @@ Tabs.Settings:AddToggle("CoreEnabled", {
                 core.Config.Master = state == true
             end
         end
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.Settings:AddToggle("ShowWorld", {
     Title = "Названия в мире",
     Description = "Подписи над пикапами",
-    Default = true,
+    Default = cfg.world == true,
     Callback = function(state)
         cfg.world = state
         if not state then
@@ -9617,6 +10459,17 @@ Tabs.Settings:AddToggle("ShowWorld", {
                 labels[model] = nil
             end
         end
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.Settings:AddToggle("WorldOnlyFav", {
+    Title = "Только избранное в подписях",
+    Description = "Подписи в мире только над избранными предметами",
+    Default = cfg.worldOnlyFav == true,
+    Callback = function(state)
+        cfg.worldOnlyFav = state == true
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9626,6 +10479,7 @@ Tabs.Settings:AddToggle("ShowCash", {
     Default = true,
     Callback = function(state)
         cfg.cash = state
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9635,6 +10489,7 @@ Tabs.Settings:AddToggle("SortDistance", {
     Default = true,
     Callback = function(state)
         cfg.sort = state
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9650,6 +10505,7 @@ Tabs.Settings:AddSlider("MaxDist", {
         for _, entry in pairs(labels) do
             entry.gui.MaxDistance = value > 0 and value or 100000
         end
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9665,11 +10521,12 @@ Tabs.Settings:AddSlider("FavInterval", {
     Description = "Секунд между проверками избранного",
     Min = 0.25,
     Max = 15,
-    Default = 1,
+    Default = cfg.interval or 1,
     Rounding = 2,
     Callback = function(value)
         cfg.interval = value
         updateAutoFavDesc(value)
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9684,27 +10541,30 @@ end)
 Tabs.Settings:AddToggle("WebhookEnabled", {
     Title = "Вебхук о подборе избранного",
     Description = "Discord-сообщение при успешном подборе",
-    Default = cfg.webhook,
+    Default = cfg.webhook == true,
     Callback = function(state)
         cfg.webhook = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.Settings:AddToggle("ExitOnStaff", {
     Title = "Выход при встрече админа",
     Description = "Если в игре есть игрок из стаффа группы — отправить вебхук и выйти из игры",
-    Default = cfg.exitOnStaff,
+    Default = cfg.exitOnStaff == true,
     Callback = function(state)
         cfg.exitOnStaff = state
+        scheduleConfigSave(0.35)
     end,
 })
 
 Tabs.Settings:AddToggle("StealthMode", {
     Title = "Stealth-режим (антидетект)",
     Description = "Случайные задержки и человекоподобный темп действий, чтобы снижать риск срабатывания античита",
-    Default = cfg.stealthMode,
+    Default = cfg.stealthMode ~= false,
     Callback = function(state)
         cfg.stealthMode = state
+        scheduleConfigSave(0.35)
     end,
 })
 
@@ -9714,6 +10574,19 @@ Tabs.Settings:AddToggle("JumpEnabled", {
     Default = cfg.jumpEnabled ~= false,
     Callback = function(state)
         cfg.jumpEnabled = state
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.Settings:AddToggle("LowResource", {
+    Title = "Минимальное потребление ресурсов",
+    Description = "Убирает все текстуры и материалы (SmoothPlastic), отключает тени/эффекты/постобработку, минимальное качество и FPS до 15 — меньше CPU/GPU/RAM, без размытия",
+    Default = cfg.lowResource == true,
+    Callback = function(state)
+        cfg.lowResource = state == true
+        if FS.lowResource then
+            FS.lowResource.apply(state == true)
+        end
         scheduleConfigSave(0.35)
     end,
 })
@@ -9931,11 +10804,26 @@ Tabs.Webhooks:AddInput("RoleLegendary", {
     end,
 })
 
+Tabs.Webhooks:AddInput("RoleStaff", {
+    Title = "ID роли — Staff",
+    Description = "Введите ID роли Discord (число). Пусто — без пинга",
+    Placeholder = "например: 123456789012345678",
+    Default = cfg.roleStaff,
+    Finished = true,
+    Callback = function(value)
+        cfg.roleStaff = tostring(value or ""):match("^%s*(.-)%s*$") or ""
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.Settings:AddButton({
     Title = "Сбросить конфиг",
     Description = "Все настройки и избранное — к значениям по умолчанию",
     Callback = function()
-        cfg.world = true
+        cfg.world = false
+        cfg.worldOnlyFav = false
+        cfg.mapInfo = false
+        cfg.mapPlayers = false
         cfg.cash = true
         cfg.sort = true
         cfg.maxDist = 250
@@ -9966,12 +10854,19 @@ Tabs.Settings:AddButton({
         cfg.exitOnStaff = false
         cfg.stealthMode = true
         cfg.jumpEnabled = true
+        cfg.lowResource = false
+        cfg.stealthFarm = true
+        cfg.farm = false
+        if FS.lowResource then
+            FS.lowResource.apply(false)
+        end
         cfg.roleBoxes = ""
         cfg.roleFavGems = ""
         cfg.roleNonTrash = ""
         cfg.roleTopItems = ""
         cfg.roleTrash = ""
         cfg.roleLegendary = ""
+        cfg.roleStaff = ""
         cfg.threadTopItems = ""
         cfg.threadFavGems = ""
         cfg.threadNonTrash = ""
@@ -10003,9 +10898,14 @@ Tabs.Settings:AddButton({
                 pcall(function() o:SetValue(val) end)
             end
         end
-        syncReset("ShowWorld", true)
+        syncReset("ShowWorld", false)
+        syncReset("WorldOnlyFav", false)
+        syncReset("MapInfo", false)
+        syncReset("MapPlayers", false)
         syncReset("ShowCash", true)
         syncReset("SortDistance", true)
+        syncReset("PickupFilter", "")
+        syncReset("FarmMaster", false)
         syncReset("AutoFav", false)
         syncReset("AutoFavTeleport", true)
         syncReset("IndependentFavorites", true)
@@ -10019,6 +10919,7 @@ Tabs.Settings:AddButton({
         syncReset("HopBank", true)
         syncReset("HopSafe", true)
         syncReset("HopMoney", true)
+        syncReset("HopFavorites", false)
         syncReset("MaxDist", 250)
         syncReset("FavInterval", 1)
         syncReset("MinCash", 500)
@@ -10037,6 +10938,7 @@ Tabs.Settings:AddButton({
         syncReset("ExitOnStaff", false)
         syncReset("StealthMode", true)
         syncReset("JumpEnabled", true)
+        syncReset("LowResource", false)
         syncReset("ThreadTopItems", "")
         syncReset("ThreadFavGems", "")
         syncReset("ThreadNonTrash", "")
@@ -10051,6 +10953,7 @@ Tabs.Settings:AddButton({
         syncReset("RoleBoxes", "")
         syncReset("RoleTrash", "")
         syncReset("RoleLegendary", "")
+        syncReset("RoleStaff", "")
         syncReset("ThreadWebhookUrl", "")
         syncReset("CoreEnabled", true)
         syncReset("Language", "English")
@@ -10088,9 +10991,13 @@ Tabs.Settings:AddButton({
             end
         end
         syncLoad("ShowWorld", cfg.world)
+        syncLoad("WorldOnlyFav", cfg.worldOnlyFav == true)
+        syncLoad("MapInfo", cfg.mapInfo == true)
+        syncLoad("MapPlayers", cfg.mapPlayers == true)
         syncLoad("ShowCash", cfg.cash)
         syncLoad("SortDistance", cfg.sort)
-        syncLoad("AutoFav", cfg.autoFav)
+        syncLoad("PickupFilter", cfg.filter or "")
+        syncLoad("AutoFav", cfg.autoFav == true)
         syncLoad("AutoFavTeleport", cfg.autoTeleport)
         syncLoad("IndependentFavorites", cfg.independentFavorites)
         syncLoad("AutoStoreGems", cfg.autoStoreGems)
@@ -10103,6 +11010,7 @@ Tabs.Settings:AddButton({
         syncLoad("HopBank", cfg.farmBank)
         syncLoad("HopSafe", cfg.farmSafe)
         syncLoad("HopMoney", cfg.farmCash)
+        syncLoad("HopFavorites", cfg.autoFav == true)
         syncLoad("MaxDist", cfg.maxDist)
         syncLoad("FavInterval", cfg.interval)
         syncLoad("MinCash", cfg.minCash)
@@ -10121,6 +11029,10 @@ Tabs.Settings:AddButton({
         syncLoad("ExitOnStaff", cfg.exitOnStaff)
         syncLoad("StealthMode", cfg.stealthMode)
         syncLoad("JumpEnabled", cfg.jumpEnabled ~= false)
+        syncLoad("LowResource", cfg.lowResource == true)
+        if FS.lowResource then
+            FS.lowResource.apply(cfg.lowResource == true)
+        end
         syncLoad("ThreadTopItems", cfg.threadTopItems)
         syncLoad("ThreadFavGems", cfg.threadFavGems)
         syncLoad("ThreadNonTrash", cfg.threadNonTrash)
@@ -10135,6 +11047,7 @@ Tabs.Settings:AddButton({
         syncLoad("RoleBoxes", cfg.roleBoxes)
         syncLoad("RoleTrash", cfg.roleTrash)
         syncLoad("RoleLegendary", cfg.roleLegendary)
+        syncLoad("RoleStaff", cfg.roleStaff)
         syncLoad("ThreadWebhookUrl", cfg.threadWebhookUrl)
         syncLoad("CoreEnabled", cfg.coreEnabled)
         syncLoad("WebhookEnabled", cfg.webhook)
@@ -10164,9 +11077,14 @@ do
             pcall(function() o:SetValue(val) end)
         end
     end
-    syncOpt("ShowWorld", src.world)
+    syncOpt("ShowWorld", src.world == true)
+    syncOpt("WorldOnlyFav", src.worldOnlyFav == true)
+    syncOpt("MapInfo", src.mapInfo == true)
+    syncOpt("MapPlayers", src.mapPlayers == true)
     syncOpt("ShowCash", src.cash)
     syncOpt("SortDistance", src.sort)
+    syncOpt("PickupFilter", src.filter or "")
+    syncOpt("AutoFav", src.autoFav == true)
     syncOpt("AutoFavTeleport", src.autoTeleport)
     syncOpt("IndependentFavorites", src.independentFavorites)
     syncOpt("AutoStoreGems", src.autoStoreGems)
@@ -10179,6 +11097,7 @@ do
     syncOpt("HopBank", src.farmBank)
     syncOpt("HopSafe", src.farmSafe)
     syncOpt("HopMoney", src.farmCash)
+    syncOpt("HopFavorites", src.autoFav == true)
     syncOpt("MaxDist", src.maxDist)
     syncOpt("FavInterval", src.interval)
     syncOpt("MinCash", src.minCash)
@@ -10198,6 +11117,7 @@ do
     syncOpt("ExitOnStaff", src.exitOnStaff)
     syncOpt("StealthMode", src.stealthMode)
     syncOpt("JumpEnabled", src.jumpEnabled ~= false)
+    syncOpt("LowResource", src.lowResource == true)
     syncOpt("ThreadTopItems", src.threadTopItems)
     syncOpt("ThreadFavGems", src.threadFavGems)
     syncOpt("ThreadNonTrash", src.threadNonTrash)
@@ -10212,6 +11132,7 @@ do
     syncOpt("RoleBoxes", src.roleBoxes)
     syncOpt("RoleTrash", src.roleTrash)
     syncOpt("RoleLegendary", src.roleLegendary)
+    syncOpt("RoleStaff", src.roleStaff)
     syncOpt("ThreadWebhookUrl", src.threadWebhookUrl)
     syncOpt("WebhookEnabled", src.webhook)
     do
@@ -10229,6 +11150,7 @@ end
 -- цикл обновления
 ---------------------------------------------------------------------------
 
+FS.setupMapInfo()
 refresh()
 
 local acc = 0
@@ -10881,7 +11803,7 @@ return Core
         if type(coreOrErr.Config) == "table" then
             coreOrErr.Config.Master = on
         end
-        print("[LeanHub] IxaHub core ready (enabled=" .. tostring(on) .. ")")
+        print("LeanHub] IxaHub core ready (enabled=" .. tostring(on) .. ")")
     else
         warn("[LeanHub] IxaHub core init failed: " .. tostring(coreOrErr))
     end
