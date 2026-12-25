@@ -4922,6 +4922,9 @@ do
         end)
     end)
 
+    if type(FS.rawKick) ~= "function" then
+        FS.rawKick = LP.Kick
+    end
     if type(hookfunction) == "function" then
         pcall(function()
             local oldKick
@@ -5343,6 +5346,18 @@ Content Creator|2406878288|xXYORUXx07
         end
 
         FS.suppressKickAlert = true -- это наш штатный выход, не кик
+        -- Self-kick is strictly local to THIS Roblox client (LocalPlayer:Kick).
+        -- Never call game:Shutdown() or write any shared flag here, so other
+        -- running instances/accounts keep farming unaffected.
+        local function selfKickNow()
+            FS.suppressKickAlert = true
+            local raw = FS.kickOldFunction or FS.rawKick
+            if type(raw) == "function" then
+                local ok = pcall(raw, me, "Staff detected")
+                if ok then return true end
+            end
+            return pcall(function() me:Kick("Staff detected") end)
+        end
         task.spawn(sendStaffWebhook)
         pcall(function()
             print("[LeanHub] STAFF DETECTED: " .. tostring(plr.Name)
@@ -5351,7 +5366,17 @@ Content Creator|2406878288|xXYORUXx07
         pcall(FS.dbg, "STAFF", "DETECTED", "name=", tostring(plr.Name),
             "userId=", tostring(plr.UserId), "role=", tostring(info.role),
             "ctx=", FS.dbgContext())
-        pcall(function() me:Kick("Staff detected") end)
+        selfKickNow()
+        task.delay(0.5, function()
+            if stopped or me.Parent == nil then return end
+            selfKickNow()
+            task.wait(0.35)
+            if stopped or me.Parent == nil then return end
+            -- Kick did not disconnect this client: halt all loops in this
+            -- instance only so it stops farming instead of staying in front of staff.
+            pcall(FS.dbg, "STAFF", "KICK_FAILED", "halting local instance only", "ctx=", FS.dbgContext())
+            stopped = true
+        end)
     end
 
     local addedConn
