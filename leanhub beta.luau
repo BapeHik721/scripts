@@ -358,6 +358,30 @@ local EN = {
     ["ID роли — Legendary"] = "Role ID — Legendary",
     ["ID роли — Staff"] = "Role ID — Staff",
     ["ID роли — Kick/Ban"] = "Role ID — Kick/Ban",
+    ["Авто-аирдропы"] = "Auto airdrops",
+    ["Ищет активные аирдропы и лутает их; все Airdrop Marker и Santa Signal бросает под ноги"] = "Finds active airdrops and loots them; throws every Airdrop Marker and Santa Signal at your feet",
+    ["Авто-продажа дилеру"] = "Auto sell to dealer",
+    ["Продаёт дилеру (Black Market) предметы с ценой продажи, кроме постоянного избранного; при лимите дилера удаляет их"] = "Sells items with a sell price to the Black Market dealer unless they are permanent favorites; discards them when the dealer hits the limit / runs out of money",
+    ["Авто-открытие кейсов"] = "Auto open cases",
+    ["Покупает и сразу открывает выбранные кейсы за $, не тратя резерв"] = "Buys and immediately opens selected $ cases without touching your reserve",
+    ["Резерв денег"] = "Money reserve",
+    ["Не покупать кейсы, если после покупки останется меньше этой суммы ($)"] = "Do not buy a case if it would leave less than this amount ($)",
+    ["Покупать: Series 4 Heavy — $20000"] = "Buy: Series 4 Heavy — $20000",
+    ["Авто-покупка и открытие кейса Series 4 Heavy"] = "Auto-buy and open the Series 4 Heavy case",
+    ["Покупать: Series 4 Light — $10000"] = "Buy: Series 4 Light — $10000",
+    ["Авто-покупка и открытие кейса Series 4 Light"] = "Auto-buy and open the Series 4 Light case",
+    ["Покупать: Series 3 Heavy — $20000"] = "Buy: Series 3 Heavy — $20000",
+    ["Авто-покупка и открытие кейса Series 3 Heavy"] = "Auto-buy and open the Series 3 Heavy case",
+    ["Покупать: Series 3 Light — $10000"] = "Buy: Series 3 Light — $10000",
+    ["Авто-покупка и открытие кейса Series 3 Light"] = "Auto-buy and open the Series 3 Light case",
+    ["Покупать: Series 2 Heavy — $20000"] = "Buy: Series 2 Heavy — $20000",
+    ["Авто-покупка и открытие кейса Series 2 Heavy"] = "Auto-buy and open the Series 2 Heavy case",
+    ["Покупать: Series 2 Light — $10000"] = "Buy: Series 2 Light — $10000",
+    ["Авто-покупка и открытие кейса Series 2 Light"] = "Auto-buy and open the Series 2 Light case",
+    ["Покупать: Series 1 Heavy — $20000"] = "Buy: Series 1 Heavy — $20000",
+    ["Авто-покупка и открытие кейса Series 1 Heavy"] = "Auto-buy and open the Series 1 Heavy case",
+    ["Покупать: Series 1 Light — $10000"] = "Buy: Series 1 Light — $10000",
+    ["Авто-покупка и открытие кейса Series 1 Light"] = "Auto-buy and open the Series 1 Light case",
 }
 
 local function tr(s)
@@ -524,14 +548,22 @@ local function isChristmasRingName(name)
     return XMAS_RING_NAMES[n] == true or n:sub(-4) == "ring"
 end
 
-local function isChristmasTempFavorite(name)
+local function isChristmasTempFavorite(name, model)
+    -- «You stole the <name>!» гейм пишет только за предметы, которые реально
+    -- лежат в витринах GemRobbery и забираются промптом Steal. Поэтому временное
+    -- рождественское избранное действует только на эти модели (а не на все
+    -- гемы/кольца в мире, домах или на полу).
+    if not model then return false end
+    local gr = workspace:FindFirstChild("GemRobbery")
+    local jc = gr and gr:FindFirstChild("JewelryCases")
+    if not (jc and model:IsDescendantOf(jc)) then return false end
     return isChristmasGemName(name) or isChristmasRingName(name)
 end
 
 -- предмет был добавлен в избранное временно (его нужно выбросить после подбора)
-local function isChristmasTempOnly(name)
+local function isChristmasTempOnly(name, model)
     if favSet[norm(name)] ~= nil then return false end
-    return isChristmasTempFavorite(name)
+    return isChristmasTempFavorite(name, model)
 end
 
 local function isFavorite(name)
@@ -539,8 +571,7 @@ local function isFavorite(name)
         return srvItemSet[norm(name)] ~= nil
     end
     local key = norm(name)
-    if favSet[key] ~= nil then return true end
-    return isChristmasTempFavorite(name)
+    return favSet[key] ~= nil
 end
 
 -- Component Box при открытии даёт случайный компонент; наземный промпт у него — «Weapon Parts».
@@ -550,6 +581,9 @@ local COMPONENT_BOX_CONTENTS = { "Electronics", "Weapon Parts", "Materials", "Sc
 
 local function isFavoriteEntry(model, name)
     if isFavorite(name) then
+        return true
+    end
+    if model and isChristmasTempFavorite(name, model) then
         return true
     end
     if norm(name) == "component box" then
@@ -754,6 +788,9 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
         end
         function entry:SetDesc(t)
             pcall(function() if el and el.SetDescription then el:SetDescription(t) end end)
+        end
+        function entry:SetVisible(v)
+            pcall(function() if el and el.SetVisible then el:SetVisible(v == true) end end)
         end
         function entry:OnChanged(fn)
             if el and el.OnChanged then el:OnChanged(fn) end
@@ -1094,6 +1131,11 @@ local cfg = {
     spyWebhook = true,  -- ПлеерСпайп: уведомлять на вебхук
     christmasMode = false, -- Рождественский режим: авто-выполнение квестов Christmas Event
     autoBlowShip = true,   -- автовзрыв пиратского корабля: 25 TNT (после избранного)
+    autoAirdrop = false,   -- авто-аирдропы: лутать активные аирдропы + бросать Airdrop Marker/Santa Signal под ноги
+    autoSellDealer = false, -- авто-продажа дилеру (Black Market) предметов с sellPrice, кроме постоянного избранного
+    autoCases = false,     -- авто-покупка и открытие выбранных кейсов за $
+    autoCasesReserve = 30000, -- сколько денег оставлять неприкосновенным при покупке кейсов
+    autoCasesPick = { Series4Heavy = true }, -- какие кейсы покупать (ключи skins.cases)
     minGingerbread = 100,  -- минимальное количество печенек с полу для сбора (в рождественском режиме)
     coreEnabled = true,  -- IxaHub Core включён по умолчанию
 }
@@ -2871,7 +2913,7 @@ local function grabEntry(entry, force)
     if not (hum and hrp and hum.Health > 0) then return false end
     if entry.model.Parent == nil then return true end
 
-    local tempOnly = isChristmasTempOnly(entry.name)
+    local tempOnly = isChristmasTempOnly(entry.name, entry.model)
     local beforeGuids
     if tempOnly and inv and inv.items then
         beforeGuids = {}
@@ -3062,7 +3104,7 @@ local function scanLootRoots(list, permanentOnly, includeSkipped)
                         if n and not LOOT_SKIP[model.Name] then
                             local name = tostring(n)
                             local fav = isFavoriteEntry(model, name)
-                            if fav and permanentOnly and isChristmasTempOnly(name) then
+                            if fav and permanentOnly and isChristmasTempOnly(name, model) then
                                 fav = false
                             end
                             if fav and (includeSkipped or (skipUntil[model] or 0) <= os.clock())
@@ -3090,7 +3132,7 @@ local function collectFavorites(permanentOnly, includeSkipped)
                 if n then
                     local name = tostring(n)
                     local fav = isFavoriteEntry(model, name)
-                    if fav and permanentOnly and isChristmasTempOnly(name) then
+                    if fav and permanentOnly and isChristmasTempOnly(name, model) then
                         fav = false
                     end
                     if fav and not FS.exceptions[norm(name)]
@@ -3514,6 +3556,12 @@ do
         if not found then return end
         toastConn = found.OnClientEvent:Connect(function(text)
             if type(text) ~= "string" then return end
+            FS.lastToastText = text
+            FS.lastToastAt = os.clock()
+            local stolen = text:match("^You stole the (.+)!$")
+            if stolen and FS.dbg then
+                FS.dbg("STEAL", "toast", "item=", stolen, "ctx=", FS.dbgContext())
+            end
             local item = text:match("pick up any more of the%s+(.+)$")
                 or text:match("any more of the%s+(.+)$")
             if item then
@@ -5876,7 +5924,7 @@ do
                                 if d:IsA("Model") and d.Name ~= "Case" and d.Name ~= "Glass" then
                                     local nm = d:GetAttribute("itemName") or d.Name
                                     if (FS.jewelrySkip[d] or 0) <= os.clock()
-                                        and not isChristmasTempOnly(nm)
+                                        and not isChristmasTempOnly(nm, d)
                                         and isFavoriteEntry(d, nm)
                                         and FS.isGemLikeName(nm) then
                                         return { name = nm, pos = pivotPos(d) or Vector3.zero }
@@ -7344,6 +7392,406 @@ if spyMode then
     end)
 end
 
+do
+    -- ===== АВТО-КЕЙСЫ, АВТО-ПРОДАЖА ДИЛЕРУ, АВТО-АИРДРОПЫ =====
+    FS.autoCaseList = {
+        { key = "Series4Heavy", name = "Series 4 Heavy", price = 20000 },
+        { key = "Series4Light", name = "Series 4 Light", price = 10000 },
+        { key = "Series3Heavy", name = "Series 3 Heavy", price = 20000 },
+        { key = "Series3Light", name = "Series 3 Light", price = 10000 },
+        { key = "Series2Heavy", name = "Series 2 Heavy", price = 20000 },
+        { key = "Series2Light", name = "Series 2 Light", price = 10000 },
+        { key = "HeavyWeapons", name = "Series 1 Heavy", price = 20000 },
+        { key = "SmallArms", name = "Series 1 Light", price = 10000 },
+    }
+    FS.autoCasesState = { nextAt = 0, rr = 0, caseNextAt = {}, completed = {}, pendingKey = nil, pendingCount = 0, pendingTries = 0 }
+    FS.dealerState = { nextAt = 0, fails = 0 }
+    FS.airdropState = { nextThrowAt = 0, nextLootAt = 0, models = setmetatable({}, { __mode = "k" }) }
+
+    -- Авто-покупка и открытие кейсов за $ с резервом денег
+    FS.autoCasesStep = function()
+        if stopped or dead() then return false end
+        if not cfg.autoCases or not cfg.farm then return false end
+        local st = FS.autoCasesState
+        local now = os.clock()
+        if now < (st.nextAt or 0) then return false end
+
+        local function openOwnedCase(key)
+            local okOpen, opened, info
+            for attempt = 1, 5 do
+                task.wait(attempt == 1 and 0.32 or 0.22)
+                okOpen, opened, info = pcall(function()
+                    return Signal.InvokeServer("openCase", key)
+                end)
+                if okOpen and opened then
+                    local skin = type(info) == "table" and info.skinName or nil
+                    local item = type(info) == "table" and info.itemName or nil
+                    print("[LeanHub] auto case: открыт " .. tostring(key) .. (skin and (" — " .. tostring(skin)) or ""))
+                    FS.dbg("CASE_OPEN", "auto opened", "case=", key, "item=", tostring(item), "skin=", tostring(skin), "ctx=", FS.dbgContext())
+                    return true
+                end
+                FS.dbg("CASE_OPEN", "auto attempt failed", "case=", key, "attempt=", attempt,
+                    "ok=", tostring(okOpen), "opened=", tostring(opened), "ctx=", FS.dbgContext())
+            end
+            warn("[LeanHub] auto case: openCase fail " .. tostring(key) .. ": " .. tostring(okOpen and opened or opened))
+            FS.dbg("CASE_OPEN", "auto FAILED all attempts", "case=", key, "ctx=", FS.dbgContext())
+            return false
+        end
+
+        if (st.pendingCount or 0) > 0 and st.pendingKey then
+            st.pendingTries = (st.pendingTries or 0) + 1
+            st.nextAt = now + 0.7
+            if openOwnedCase(st.pendingKey) then
+                st.pendingCount = math.max(0, (st.pendingCount or 0) - 1)
+                st.pendingTries = 0
+                if st.pendingCount <= 0 then st.pendingKey = nil end
+            elseif (st.pendingTries or 0) >= 3 then
+                st.pendingKey = nil
+                st.pendingCount = 0
+                st.pendingTries = 0
+            end
+            return true
+        end
+
+        local reserve = math.max(0, tonumber(cfg.autoCasesReserve) or 30000)
+        local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
+        local list = FS.autoCaseList
+        local cash = money()
+        local chosen
+        local n = #list
+        for i = 1, n do
+            local idx = ((st.rr or 0) + i - 1) % n + 1
+            local c = list[idx]
+            local readyAt = (st.caseNextAt and st.caseNextAt[c.key]) or 0
+            if picks[c.key] and not (st.completed and st.completed[c.key]) and now >= readyAt
+                and cash >= reserve + c.price then
+                chosen = c
+                st.rr = idx
+                break
+            end
+        end
+        if not chosen then return false end
+
+        local before = money()
+        local ok, bought, extra = pcall(function()
+            return Signal.InvokeServer("buyCases", chosen.key, 1)
+        end)
+        if ok and bought then
+            st.nextAt = os.clock() + 0.85
+            st.fails = 0
+            print(string.format("[LeanHub] auto case: куплен %s за $%d (деньги %s -> %s, резерв $%d)",
+                chosen.name, chosen.price, tostring(before), tostring(money()), reserve))
+            FS.dbg("CASE_BUY", "auto bought", "case=", chosen.key, "price=", chosen.price,
+                "moneyBefore=", tostring(before), "moneyAfter=", tostring(money()), "reserve=", reserve,
+                "ctx=", FS.dbgContext())
+            if not openOwnedCase(chosen.key) then
+                st.pendingKey = chosen.key
+                st.pendingCount = 1
+                st.pendingTries = 0
+            end
+            return true
+        end
+        if ok and type(extra) == "number" then
+            if extra <= 0 then
+                st.completed = st.completed or {}
+                st.completed[chosen.key] = true
+                print("[LeanHub] auto case: " .. chosen.name .. " — все скины собраны, больше не покупаю")
+                FS.dbg("CASE_BUY", "auto completed", "case=", chosen.key, "ctx=", FS.dbgContext())
+                st.nextAt = os.clock() + 0.5
+            else
+                st.caseNextAt = st.caseNextAt or {}
+                st.caseNextAt[chosen.key] = os.clock() + 30
+                FS.dbg("CASE_BUY", "auto limit", "case=", chosen.key, "remaining=", tostring(extra), "ctx=", FS.dbgContext())
+                st.nextAt = os.clock() + 2
+            end
+            return true
+        end
+        st.nextAt = os.clock() + 4
+        FS.dbg("CASE_BUY", "auto FAILED", "case=", chosen.key, "ok=", tostring(ok),
+            "bought=", tostring(bought), "extra=", tostring(extra), "ctx=", FS.dbgContext())
+        return true
+    end
+
+    -- Авто-продажа дилеру (Black Market): sellItem по guid работает без телепорта.
+    -- Постоянное избранное не трогаем; при лимите дилера удаляем sellable-предметы.
+    FS.dealerSellStep = function()
+        if stopped or dead() then return false end
+        if not cfg.autoSellDealer or not cfg.farm then return false end
+        local st = FS.dealerState
+        local now = os.clock()
+        if now < (st.nextAt or 0) then return false end
+
+        local guid, item
+        for g, it in pairs(inv.items or {}) do
+            if it and it.name and not it.isStashed and not (FS.dealerSkip and FS.dealerSkip[g]) then
+                local sp = tonumber(it.sellPrice) or 0
+                if sp > 0 and not isFavorite(it.name) then
+                    guid, item = g, it
+                    break
+                end
+            end
+        end
+        if not item then return false end
+
+        local limited = (FS.dealerLimitUntil or 0) > now
+        if limited then
+            pcall(function() if inv.unequipAll then inv.unequipAll(true) end end)
+            pcall(function() Signal.FireServer("removeItem", guid, true) end)
+            task.wait(0.12)
+            pcall(function() inv.remove(guid) end)
+            st.nextAt = os.clock() + 0.35
+            print("[LeanHub] dealer limit: удалён " .. tostring(item.name))
+            FS.dbg("SELL", "discard", "item=", item.name, "guid=", guid,
+                "leftSec=", string.format("%.0f", math.max(0, (FS.dealerLimitUntil or 0) - now)),
+                "ctx=", FS.dbgContext())
+            return true
+        end
+
+        local name = tostring(item.name)
+        local beforeMoney = money()
+        pcall(function() inv.setEquipped(guid) end)
+        pcall(function() Signal.FireServer("equip", guid) end)
+        task.wait(0.25)
+        FS.lastToastText = nil
+        FS.lastToastAt = nil
+        local firedAt = os.clock()
+        local okSell = pcall(function() Signal.FireServer("sellItem", guid) end)
+        local sold = false
+        local deadline = os.clock() + 1.4
+        while os.clock() < deadline do
+            task.wait(0.1)
+            if inv.items[guid] == nil then sold = true break end
+        end
+        local toast = (FS.lastToastAt and FS.lastToastAt >= firedAt) and tostring(FS.lastToastText or "") or ""
+        local toastSold = string.sub(string.lower(toast), 1, 5) == "sold "
+        if okSell and (sold or toastSold) then
+            st.fails = 0
+            st.nextAt = os.clock() + 0.5
+            FS.stats.sold = (FS.stats.sold or 0) + 1
+            print(string.format("[LeanHub] dealer: продан %s (+$%d)", name, math.max(0, money() - beforeMoney)))
+            FS.dbg("SELL", "sold", "item=", name, "guid=", guid, "moneyBefore=", tostring(beforeMoney),
+                "moneyAfter=", tostring(money()), "toast=", toast, "gone=", tostring(sold), "ctx=", FS.dbgContext())
+            return true
+        end
+
+        local low = string.lower(toast)
+        if low:find("can't sell this item", 1, true) or low:find("cannot sell this item", 1, true) then
+            FS.dealerSkip = FS.dealerSkip or {}
+            FS.dealerSkip[guid] = true
+            st.nextAt = os.clock() + 0.3
+            FS.dbg("SELL", "not sellable, skip", "item=", name, "guid=", guid, "toast=", toast, "ctx=", FS.dbgContext())
+            return true
+        end
+
+        local limitWords = {
+            "dealer", "out of money", "no money", "no more money", "limit",
+            "restock", "sold out", "not buying", "can't buy", "cannot buy", "full",
+        }
+        local limitHit = false
+        for _, w in ipairs(limitWords) do
+            if low:find(w, 1, true) then limitHit = true break end
+        end
+        st.fails = (st.fails or 0) + 1
+        if limitHit or st.fails >= 2 then
+            FS.dealerLimitUntil = os.clock() + 1200
+            st.fails = 0
+            st.nextAt = os.clock() + 0.3
+            print("[LeanHub] dealer: лимит/нет денег — перехожу на удаление предметов" .. (toast ~= "" and (" (" .. toast .. ")") or ""))
+            FS.dbg("SELL", "LIMIT", "item=", name, "toast=", toast, "limitWords=", tostring(limitHit), "ctx=", FS.dbgContext())
+            return true
+        end
+        st.nextAt = os.clock() + 1.2
+        FS.dbg("SELL", "FAILED", "item=", name, "guid=", guid, "toast=", toast, "fails=", st.fails, "ctx=", FS.dbgContext())
+        return true
+    end
+
+    -- Авто-аирдропы: лутаем workspace.Game.Airdrops, затем бросаем все
+    -- Airdrop Marker / Santa Signal под ноги (куда бы персонаж ни находился).
+    FS.airdropAutoStep = function()
+        if stopped or dead() then return false end
+        if not cfg.autoAirdrop or not cfg.farm then return false end
+        local st = FS.airdropState
+        if type(st) ~= "table" then
+            st = { nextThrowAt = 0, nextLootAt = 0, models = setmetatable({}, { __mode = "k" }) }
+            FS.airdropState = st
+        end
+        st.models = st.models or setmetatable({}, { __mode = "k" })
+        local now = os.clock()
+
+        local function invSig()
+            local cnt, ammo = 0, 0
+            for _, it in pairs(inv.items or {}) do
+                cnt += 1
+                ammo += tonumber(it.ammoManager and it.ammoManager.ammo) or 0
+            end
+            return tostring(money()) .. "|" .. tostring(cnt) .. "|" .. tostring(ammo)
+        end
+
+        local function activePrompt(model)
+            if not model or not model.Parent then return nil end
+            for _, d in ipairs(model:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and d.Enabled then return d end
+            end
+            return nil
+        end
+
+        local function modelPosOf(model)
+            if model:IsA("BasePart") then return model.Position end
+            local ok, p = pcall(function() return model:GetPivot().Position end)
+            if ok and p then return p end
+            return pivotPos(model)
+        end
+
+        local function lootOne(model)
+            local ms = st.models[model]
+            if not ms then
+                ms = { fires = 0, fails = 0, nextAt = 0, done = false }
+                st.models[model] = ms
+            end
+            if ms.done or now < (ms.nextAt or 0) then return false end
+            local prompt = activePrompt(model)
+            if not prompt then
+                ms.nextAt = os.clock() + 0.4
+                return false
+            end
+            local part = prompt.Parent
+            local ppos = (part and part:IsA("BasePart") and part.Position) or modelPosOf(model) or Vector3.zero
+            local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+            local myPos = hrp and hrp.Position or playerPos()
+            local maxDist = tonumber(prompt.MaxActivationDistance) or 10
+            if maxDist <= 0 then maxDist = 10 end
+            local dist = (myPos - ppos).Magnitude
+            local moved = false
+            if dist > maxDist + 1 then
+                if FS.stealth and FS.stealth.isEnabled() then
+                    FS.stealth.hideAt(ppos, 5)
+                else
+                    TP.go(ppos, { offset = 5 })
+                end
+                moved = true
+                task.wait(0.55)
+            end
+            prompt = activePrompt(model)
+            if not prompt then
+                ms.fires += 1
+                ms.done = true
+                if moved and FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+                FS.dbg("AIRDROP", "looted (prompt gone)", "model=", tostring(model.Name),
+                    "fromSpot=", tostring(not moved), "ctx=", FS.dbgContext())
+                return true
+            end
+            local before = invSig()
+            local ok, fired = pcall(function() firePrompt(prompt) end)
+            task.wait(0.45)
+            local after = invSig()
+            local promptAfter = activePrompt(model)
+            local gone = (not model.Parent) or (promptAfter == nil)
+            local changed = after ~= before
+            if moved and FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+            if changed or gone then
+                ms.fires += 1
+                ms.fails = 0
+                if gone or ms.fires >= 2 then ms.done = true else ms.nextAt = os.clock() + 0.45 end
+                print("[LeanHub] airdrop: лут получен (" .. tostring(model.Name) .. ")")
+                FS.dbg("AIRDROP", "looted", "model=", tostring(model.Name),
+                    "fromSpot=", tostring(not moved), "fires=", tostring(ms.fires),
+                    "changed=", tostring(changed), "gone=", tostring(gone),
+                    "dist=", string.format("%.0f", dist), "ctx=", FS.dbgContext())
+                return true
+            end
+            ms.fails += 1
+            if ms.fails >= 3 then ms.done = true else ms.nextAt = os.clock() + 1.5 end
+            FS.dbg("AIRDROP", "loot attempt no effect", "model=", tostring(model.Name),
+                "dist=", string.format("%.0f", dist), "maxDist=", tostring(maxDist),
+                "fired=", tostring(ok and fired), "fromSpot=", tostring(not moved),
+                "fails=", tostring(ms.fails), "ctx=", FS.dbgContext())
+            return true
+        end
+
+        local gameFolder = workspace:FindFirstChild("Game")
+        local ap = gameFolder and gameFolder:FindFirstChild("Airdrops")
+        if ap and now >= (st.nextLootAt or 0) then
+            for _, model in ipairs(ap:GetChildren()) do
+                if lootOne(model) then
+                    st.nextLootAt = os.clock() + 0.35
+                    return true
+                end
+            end
+        end
+
+        if now >= (st.nextThrowAt or 0) then
+            local guid, item
+            for g, it in pairs(inv.items or {}) do
+                if it and (it.name == "Airdrop Marker" or it.name == "Santa Signal")
+                    and it.ammoManager and (tonumber(it.ammoManager.ammo) or 0) > 0 then
+                    guid, item = g, it
+                    break
+                end
+            end
+            if guid and item then
+                local char = LP.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local rightHand = char:FindFirstChild("RightHand")
+                    local origin = (rightHand and rightHand.Position) or (hrp.Position + Vector3.new(0, 1, 0))
+                    local look = hrp.CFrame.LookVector
+                    local flat = Vector3.new(look.X, 0, look.Z)
+                    if flat.Magnitude > 0.05 then flat = flat.Unit else flat = Vector3.new(0, 0, 1) end
+                    local target = hrp.Position + flat * 2.5 + Vector3.new(0, -2.8, 0)
+                    local throwDist = math.max(5, tonumber(item.throwDist) or 40)
+                    local grav = Vector3.new(0, -workspace.Gravity, 0)
+                    local delta = origin - target
+                    local d = math.clamp(delta.Magnitude, 0.5, throwDist)
+                    local t = math.max(0.02, d / throwDist * 0.5)
+                    local land = -(delta.Unit * d) + origin
+                    local vel = (land - origin - grav * 0.5 * t * t) / t
+                    local ammoBefore = tonumber(item.ammoManager.ammo) or 0
+                    pcall(function() inv.setEquipped(guid) end)
+                    pcall(function() Signal.FireServer("equip", guid) end)
+                    task.wait(0.15)
+                    local okUse, useRes = pcall(function() return item.ammoManager:UseAmmo(1) end)
+                    local ammoNow = tonumber(item.ammoManager and item.ammoManager.ammo) or 0
+                    local used = okUse and (useRes == true or ammoNow < ammoBefore)
+                    if not used then
+                        pcall(function() Signal.FireServer("updateInventory") end)
+                        task.wait(0.3)
+                        local it2 = inv.items[guid]
+                        if it2 and it2.ammoManager and (tonumber(it2.ammoManager.ammo) or 0) > 0 then
+                            item = it2
+                            ammoBefore = tonumber(item.ammoManager.ammo) or 0
+                            local ok2, res2 = pcall(function() return item.ammoManager:UseAmmo(1) end)
+                            ammoNow = tonumber(item.ammoManager and item.ammoManager.ammo) or 0
+                            used = ok2 and (res2 == true or ammoNow < ammoBefore)
+                        end
+                    end
+                    if used then
+                        local okThrow = pcall(function() Signal.FireServer("throwItem", guid, vel, land) end)
+                        task.wait(0.3)
+                        local afterAmmo = tonumber(item.ammoManager and item.ammoManager.ammo) or ammoNow
+                        FS.dbg("AIRDROP", "throw", "item=", item.name, "guid=", guid,
+                            "ok=", tostring(okThrow),
+                            "ammo=", tostring(ammoBefore) .. "->" .. tostring(ammoNow) .. "->" .. tostring(afterAmmo),
+                            "d=", string.format("%.1f", d),
+                            "origin=", string.format("%.1f,%.1f,%.1f", origin.X, origin.Y, origin.Z),
+                            "land=", string.format("%.1f,%.1f,%.1f", land.X, land.Y, land.Z),
+                            "ctx=", FS.dbgContext())
+                        if afterAmmo <= 0 then
+                            pcall(function() Signal.FireServer("removeItem", guid) end)
+                            pcall(function() inv.remove(guid) end)
+                        end
+                    else
+                        FS.dbg("AIRDROP", "UseAmmo failed", "item=", item.name, "guid=", guid,
+                            "ammo=", tostring(ammoBefore), "ctx=", FS.dbgContext())
+                    end
+                end
+                st.nextThrowAt = os.clock() + 1.0
+                return true
+            end
+        end
+        return false
+    end
+end
+
 task.spawn(function()
     print("[LeanHub] автофарм готов (вкл. — вкладка «АвтоФарм»)")
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
@@ -7394,6 +7842,27 @@ task.spawn(function()
             -- 0.5: независимое избранное — постоянный избранный подбираем сразу,
             -- прерывая любой текущий цикл
             if cfg.independentFavorites and FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then
+                if christmasAutoTick then christmasAutoTick() end
+                did = true
+                return
+            end
+
+            -- 0.52: авто-аирдропы (лут активных + Airdrop Marker / Santa Signal под ноги)
+            if FS.airdropAutoStep and FS.airdropAutoStep() then
+                if christmasAutoTick then christmasAutoTick() end
+                did = true
+                return
+            end
+
+            -- 0.54: авто-продажа дилеру (Black Market) без телепорта
+            if FS.dealerSellStep and FS.dealerSellStep() then
+                if christmasAutoTick then christmasAutoTick() end
+                did = true
+                return
+            end
+
+            -- 0.56: авто-покупка и открытие кейсов за $ с резервом денег
+            if FS.autoCasesStep and FS.autoCasesStep() then
                 if christmasAutoTick then christmasAutoTick() end
                 did = true
                 return
@@ -7772,6 +8241,83 @@ Tabs.AutoFarm:AddToggle("AutoBlowShip", {
         scheduleConfigSave(0.35)
     end,
 })
+
+do
+    Window.ApplyAutoCasesVisibility = function(state)
+        local on = state == true
+        local function vis(key)
+            local o = Options and Options[key]
+            if o and o.SetVisible then pcall(function() o:SetVisible(on) end) end
+        end
+        vis("AutoCasesReserve")
+        for _, c in ipairs(FS.autoCaseList or {}) do
+            vis("AutoCase_" .. c.key)
+        end
+    end
+end
+
+Tabs.AutoFarm:AddToggle("AutoAirdrop", {
+    Title = "Авто-аирдропы",
+    Description = "Ищет активные аирдропы и лутает их; все Airdrop Marker и Santa Signal бросает под ноги",
+    Default = cfg.autoAirdrop == true,
+    Callback = function(state)
+        cfg.autoAirdrop = state
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("AutoSellDealer", {
+    Title = "Авто-продажа дилеру",
+    Description = "Продаёт дилеру (Black Market) предметы с ценой продажи, кроме постоянного избранного; при лимите дилера удаляет их",
+    Default = cfg.autoSellDealer == true,
+    Callback = function(state)
+        cfg.autoSellDealer = state
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.AutoFarm:AddToggle("AutoCases", {
+    Title = "Авто-открытие кейсов",
+    Description = "Покупает и сразу открывает выбранные кейсы за $, не тратя резерв",
+    Default = cfg.autoCases == true,
+    Callback = function(state)
+        cfg.autoCases = state
+        if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(state) end
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.AutoFarm:AddSlider("AutoCasesReserve", {
+    Title = "Резерв денег",
+    Description = "Не покупать кейсы, если после покупки останется меньше этой суммы ($)",
+    Min = 0,
+    Max = 500000,
+    Default = tonumber(cfg.autoCasesReserve) or 30000,
+    Rounding = 0,
+    Callback = function(value)
+        cfg.autoCasesReserve = value
+        scheduleConfigSave(0.35)
+    end,
+})
+
+;(function()
+    local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
+    for _, c in ipairs(FS.autoCaseList or {}) do
+        Tabs.AutoFarm:AddToggle("AutoCase_" .. c.key, {
+            Title = "Покупать: " .. c.name .. " — $" .. tostring(c.price),
+            Description = "Авто-покупка и открытие кейса " .. c.name,
+            Default = picks[c.key] == true,
+            Callback = function(state)
+                if type(cfg.autoCasesPick) ~= "table" then cfg.autoCasesPick = {} end
+                cfg.autoCasesPick[c.key] = state == true
+                scheduleConfigSave(0.35)
+            end,
+        })
+    end
+    if Window.ApplyAutoCasesVisibility then
+        Window.ApplyAutoCasesVisibility(cfg.autoCases == true)
+    end
+end)()
 
 Tabs.AutoFarm:AddToggle("ChristmasMode", {
     Title = "Рождественский режим",
@@ -11067,6 +11613,11 @@ Tabs.Settings:AddButton({
         cfg.spyWebhook = true
         cfg.christmasMode = false
         cfg.autoBlowShip = true
+        cfg.autoAirdrop = false
+        cfg.autoSellDealer = false
+        cfg.autoCases = false
+        cfg.autoCasesReserve = 30000
+        cfg.autoCasesPick = { Series4Heavy = true }
         cfg.exitOnStaff = false
         cfg.stealthMode = true
         cfg.jumpEnabled = true
@@ -11151,6 +11702,16 @@ Tabs.Settings:AddButton({
         syncReset("SpyInterval", 10)
         syncReset("SpyWebhook", true)
         syncReset("AutoBlowShip", true)
+        syncReset("AutoAirdrop", false)
+        syncReset("AutoSellDealer", false)
+        syncReset("AutoCases", false)
+        syncReset("AutoCasesReserve", 30000)
+        do
+            for _, c in ipairs(FS.autoCaseList or {}) do
+                syncReset("AutoCase_" .. c.key, c.key == "Series4Heavy")
+            end
+            if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(false) end
+        end
         syncReset("ChristmasMode", false)
         syncReset("MinGingerbread", 100)
         syncReset("ExitOnStaff", false)
@@ -11244,6 +11805,17 @@ Tabs.Settings:AddButton({
         syncLoad("SpyInterval", cfg.spyInterval)
         syncLoad("SpyWebhook", cfg.spyWebhook)
         syncLoad("AutoBlowShip", cfg.autoBlowShip)
+        syncLoad("AutoAirdrop", cfg.autoAirdrop == true)
+        syncLoad("AutoSellDealer", cfg.autoSellDealer == true)
+        syncLoad("AutoCases", cfg.autoCases == true)
+        syncLoad("AutoCasesReserve", tonumber(cfg.autoCasesReserve) or 30000)
+        do
+            local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
+            for _, c in ipairs(FS.autoCaseList or {}) do
+                syncLoad("AutoCase_" .. c.key, picks[c.key] == true)
+            end
+            if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(cfg.autoCases == true) end
+        end
         syncLoad("ChristmasMode", cfg.christmasMode)
         syncLoad("MinGingerbread", cfg.minGingerbread)
         syncLoad("ExitOnStaff", cfg.exitOnStaff)
@@ -11333,6 +11905,17 @@ do
     syncOpt("SpyInterval", src.spyInterval)
     syncOpt("SpyWebhook", src.spyWebhook)
     syncOpt("AutoBlowShip", src.autoBlowShip)
+    syncOpt("AutoAirdrop", src.autoAirdrop == true)
+    syncOpt("AutoSellDealer", src.autoSellDealer == true)
+    syncOpt("AutoCases", src.autoCases == true)
+    syncOpt("AutoCasesReserve", tonumber(src.autoCasesReserve) or 30000)
+    do
+        local picks = type(src.autoCasesPick) == "table" and src.autoCasesPick or {}
+        for _, c in ipairs(FS.autoCaseList or {}) do
+            syncOpt("AutoCase_" .. c.key, picks[c.key] == true)
+        end
+        if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(src.autoCases == true) end
+    end
     syncOpt("ChristmasMode", src.christmasMode)
     syncOpt("MinGingerbread", src.minGingerbread)
     syncOpt("CoreEnabled", src.coreEnabled)
@@ -11409,6 +11992,32 @@ end)
 
 applyLanguage()
 Window:SelectTab(1)
+
+-- Флаг автозапуска автофарма:
+--   getgenv().LeanHubAutoFarm = true  (или _G.LeanHubAutoFarm = true)
+--   либо loadstring(game:HttpGet(...))("autofarm")
+do
+    local flag = getgenv().LeanHubAutoFarm
+    if flag == nil then flag = rawget(_G, "LeanHubAutoFarm") end
+    local arg1 = ...
+    if flag == nil and (arg1 == "autofarm" or arg1 == "farm" or arg1 == "LeanHubAutoFarm" or arg1 == true) then
+        flag = true
+    end
+    if flag == true or flag == 1 or flag == "1" or flag == "true" then
+        cfg.farm = true
+        cfg.autoFav = true
+        if Options and Options.FarmMaster and Options.FarmMaster.SetValue then
+            pcall(function() Options.FarmMaster:SetValue(true) end)
+        end
+        if Options and Options.AutoFav and Options.AutoFav.SetValue then
+            pcall(function() Options.AutoFav:SetValue(true) end)
+        end
+        print("[LeanHub] AutoFarm запущен по флагу LeanHubAutoFarm")
+        if FS.dbg then
+            pcall(FS.dbg, "FLAG", "autofarm start", "arg=", tostring(arg1))
+        end
+    end
+end
 
 Fluent:Notify({
     Title = "LeanHub",
