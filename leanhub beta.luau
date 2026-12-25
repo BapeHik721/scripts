@@ -349,6 +349,7 @@ local EN = {
     ["ID треда — Legendary"] = "Thread ID — Legendary",
     ["ID треда — Staff"] = "Thread ID — Staff",
     ["ID треда — PlayerSpy"] = "Thread ID — PlayerSpy",
+    ["ID треда — Kick/Ban"] = "Thread ID — Kick/Ban",
     ["ID роли — Top Items"] = "Role ID — Top Items",
     ["ID роли — Fav Gems"] = "Role ID — Fav Gems",
     ["ID роли — Non-trash"] = "Role ID — Non-trash",
@@ -356,6 +357,7 @@ local EN = {
     ["ID роли — Trash"] = "Role ID — Trash",
     ["ID роли — Legendary"] = "Role ID — Legendary",
     ["ID роли — Staff"] = "Role ID — Staff",
+    ["ID роли — Kick/Ban"] = "Role ID — Kick/Ban",
 }
 
 local function tr(s)
@@ -1071,6 +1073,7 @@ local cfg = {
     roleTrash = "",
     roleLegendary = "",
     roleStaff = "",
+    roleKick = "",
     threadTopItems = "",
     threadFavGems = "",
     threadNonTrash = "",
@@ -1079,6 +1082,7 @@ local cfg = {
     threadLegendary = "",
     threadStaff = "",
     threadPlayerSpy = "",
+    threadKick = "",
     hopFavSec = 13,     -- секунд поиска избранного в hop-цикле
     hopChristmasSec = 20, -- секунд выполнения Christmas-действий в hop-цикле
     hopMinAway = 10,    -- минимум минут отсутствия на сервере для хопа
@@ -1528,9 +1532,9 @@ local function pullTextInputsFromUI()
     -- ID ролей и тредов из вкладки «Вебхуки»
     for _, key in ipairs({
         "ThreadTopItems", "ThreadFavGems", "ThreadNonTrash", "ThreadBoxes",
-        "ThreadTrash", "ThreadLegendary", "ThreadStaff", "ThreadPlayerSpy",
+        "ThreadTrash", "ThreadLegendary", "ThreadStaff", "ThreadPlayerSpy", "ThreadKick",
         "RoleTopItems", "RoleFavGems", "RoleNonTrash", "RoleBoxes",
-        "RoleTrash", "RoleLegendary", "RoleStaff",
+        "RoleTrash", "RoleLegendary", "RoleStaff", "RoleKick",
     }) do
         local idv = readInput(key)
         if idv ~= nil then
@@ -4810,6 +4814,143 @@ function FS.discordWebhookPayload(content, tts, color)
     return payload
 end
 
+function FS.kickAlertContent(message, reason)
+    local msg = tostring(message or "")
+    msg = msg:gsub("[\r\n]+", " "):match("^%s*(.-)%s*$") or ""
+    if msg == "" then
+        local rn = tostring(reason or "")
+        if rn ~= "" and rn ~= "Unknown" and rn ~= "ErrorMessage" then
+            msg = "Unknown (" .. rn .. ")"
+        else
+            msg = "Unknown"
+        end
+    end
+    local content = string.format(
+        "🚨 Account Has Been Kicked\n======================\n👤 Player: %s\n⌛ Time: <t:%d:R>\n🆔 JobID: %s\n📝 Kick Message: %s",
+        tostring(LP.Name), os.time(), tostring(game.JobId), msg
+    )
+    local roleKick = tostring(cfg.roleKick or ""):match("^%s*(.-)%s*$") or ""
+    if roleKick ~= "" then
+        content = content .. "\n||<@&" .. roleKick .. ">||"
+    end
+    return content
+end
+
+function FS.sendKickAlert(message, reason)
+    if FS.suppressKickAlert then return false end
+    local now = os.clock()
+    if FS.kickAlertSent and now - (FS.kickAlertAt or 0) < 10 then return false end
+    FS.kickAlertSent = true
+    FS.kickAlertAt = now
+    local content = FS.kickAlertContent(message, reason)
+    local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
+    local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
+    local kickThread = tostring(cfg.threadKick or ""):match("^%s*(.-)%s*$") or ""
+    if kickThread ~= "" and threadUrl:match("^https?://[%w%.%-:]+/api/webhooks/%d+/[%w_%-]+") then
+        local sep = threadUrl:find("?", 1, true) and "&" or "?"
+        url = threadUrl .. sep .. "thread_id=" .. kickThread
+    end
+    if url == "" or url:find("YOUR-BOT-HOST", 1, true) then
+        FS.dbg("KICK", "no webhook url", "message=", tostring(message), "reason=", tostring(reason))
+        return false
+    end
+    local HttpService = game:GetService("HttpService")
+    local payload
+    if url:find("/api/webhooks/", 1, true) then
+        payload = FS.discordWebhookPayload(content, false, 0xFF0000) -- kick/ban: красный
+    else
+        payload = { content = content }
+        if cfg.notifySecret and cfg.notifySecret ~= "" then
+            payload.secret = cfg.notifySecret
+        end
+    end
+    local body = HttpService:JSONEncode(payload)
+    local reqFn = request or http_request or syn_request
+    if type(reqFn) == "function" then
+        pcall(function()
+            reqFn({
+                Url = url, Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = body,
+            })
+        end)
+    else
+        pcall(function()
+            HttpService:PostAsync(url, body, Enum.HttpContentType.ApplicationJson)
+        end)
+    end
+    FS.dbg("KICK", "alert", "player=", tostring(LP.Name), "reason=", tostring(reason),
+        "message=", tostring(message), "thread=", kickThread)
+    return true
+end
+
+do
+    FS.kickAlertSent = false
+    FS.kickAlertAt = 0
+    FS.kickPendingMessage = ""
+    FS.kickPendingAt = 0
+    FS.suppressKickAlert = false
+    local PlayersSvc = game:GetService("Players")
+    local GuiSvc = game:GetService("GuiService")
+    local connError, connRemoving
+
+    pcall(function()
+        connError = GuiSvc.ErrorMessageChanged:Connect(function()
+            local ok, err = pcall(function() return GuiSvc:GetErrorMessage() end)
+            if ok and type(err) == "string" and err ~= "" then
+                FS.kickPendingMessage = err
+                FS.kickPendingAt = os.clock()
+                FS.sendKickAlert(err, "ErrorMessage")
+            end
+        end)
+    end)
+
+    pcall(function()
+        connRemoving = PlayersSvc.PlayerRemoving:Connect(function(plr, reason)
+            if plr ~= LP then return end
+            local reasonName = type(reason) == "EnumItem" and reason.Name or tostring(reason or "Unknown")
+            local err = ""
+            pcall(function() err = tostring(GuiSvc:GetErrorMessage() or "") end)
+            local pending = FS.kickPendingMessage or ""
+            if pending ~= "" and os.clock() - (FS.kickPendingAt or 0) > 20 then
+                pending = ""
+            end
+            local msg = pending ~= "" and pending or err
+            if reasonName == "CreatorKick" or reasonName == "PlatformKick" or msg ~= "" then
+                FS.sendKickAlert(msg, reasonName)
+            end
+        end)
+    end)
+
+    if type(hookfunction) == "function" then
+        pcall(function()
+            local oldKick
+            oldKick = hookfunction(LP.Kick, function(self, message, ...)
+                if self == LP then
+                    pcall(FS.sendKickAlert, message, "Kick")
+                end
+                return oldKick(self, message, ...)
+            end)
+            FS.kickOldFunction = oldKick
+        end)
+    end
+
+    onCleanup(function()
+        if connError then pcall(function() connError:Disconnect() end) end
+        if connRemoving then pcall(function() connRemoving:Disconnect() end) end
+        if FS.kickOldFunction then
+            pcall(function()
+                if type(restorefunction) == "function" then
+                    restorefunction(FS.kickOldFunction)
+                elseif type(hookfunction) == "function" then
+                    hookfunction(LP.Kick, FS.kickOldFunction)
+                end
+            end)
+            FS.kickOldFunction = nil
+        end
+    end)
+end
+
 local webhookBusy = false
 local webhookQueue = {}
 
@@ -5199,6 +5340,7 @@ Content Creator|2406878288|xXYORUXx07
                                     end)
                                 end
                             end
+                            FS.suppressKickAlert = true -- это наш штатный выход, не кик
                             task.wait(0.15)
                             pcall(function() game:Shutdown() end)
                             task.wait(0.4)
@@ -10732,6 +10874,18 @@ Tabs.Webhooks:AddInput("ThreadPlayerSpy", {
     end,
 })
 
+Tabs.Webhooks:AddInput("ThreadKick", {
+    Title = "ID треда — Kick/Ban",
+    Description = "Введите ID треда Discord (число). Пусто — сообщение уйдёт в обычный вебхук",
+    Placeholder = "например: 123456789012345678",
+    Default = cfg.threadKick,
+    Finished = true,
+    Callback = function(value)
+        cfg.threadKick = tostring(value or ""):match("^%s*(.-)%s*$") or ""
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.Webhooks:AddInput("RoleTopItems", {
     Title = "ID роли — Top Items",
     Description = "Введите ID роли Discord (число). Пусто — без пинга",
@@ -10816,6 +10970,18 @@ Tabs.Webhooks:AddInput("RoleStaff", {
     end,
 })
 
+Tabs.Webhooks:AddInput("RoleKick", {
+    Title = "ID роли — Kick/Ban",
+    Description = "Введите ID роли Discord (число). Пусто — без пинга",
+    Placeholder = "например: 123456789012345678",
+    Default = cfg.roleKick,
+    Finished = true,
+    Callback = function(value)
+        cfg.roleKick = tostring(value or ""):match("^%s*(.-)%s*$") or ""
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.Settings:AddButton({
     Title = "Сбросить конфиг",
     Description = "Все настройки и избранное — к значениям по умолчанию",
@@ -10867,6 +11033,7 @@ Tabs.Settings:AddButton({
         cfg.roleTrash = ""
         cfg.roleLegendary = ""
         cfg.roleStaff = ""
+        cfg.roleKick = ""
         cfg.threadTopItems = ""
         cfg.threadFavGems = ""
         cfg.threadNonTrash = ""
@@ -10875,6 +11042,7 @@ Tabs.Settings:AddButton({
         cfg.threadLegendary = ""
         cfg.threadStaff = ""
         cfg.threadPlayerSpy = ""
+        cfg.threadKick = ""
         cfg.threadWebhookUrl = ""
         cfg.coreEnabled = true
         XMAS_TEMP_FAV.gems = false
@@ -10947,6 +11115,7 @@ Tabs.Settings:AddButton({
         syncReset("ThreadLegendary", "")
         syncReset("ThreadStaff", "")
         syncReset("ThreadPlayerSpy", "")
+        syncReset("ThreadKick", "")
         syncReset("RoleTopItems", "")
         syncReset("RoleFavGems", "")
         syncReset("RoleNonTrash", "")
@@ -10954,6 +11123,7 @@ Tabs.Settings:AddButton({
         syncReset("RoleTrash", "")
         syncReset("RoleLegendary", "")
         syncReset("RoleStaff", "")
+        syncReset("RoleKick", "")
         syncReset("ThreadWebhookUrl", "")
         syncReset("CoreEnabled", true)
         syncReset("Language", "English")
@@ -11041,6 +11211,7 @@ Tabs.Settings:AddButton({
         syncLoad("ThreadLegendary", cfg.threadLegendary)
         syncLoad("ThreadStaff", cfg.threadStaff)
         syncLoad("ThreadPlayerSpy", cfg.threadPlayerSpy)
+        syncLoad("ThreadKick", cfg.threadKick)
         syncLoad("RoleTopItems", cfg.roleTopItems)
         syncLoad("RoleFavGems", cfg.roleFavGems)
         syncLoad("RoleNonTrash", cfg.roleNonTrash)
@@ -11048,6 +11219,7 @@ Tabs.Settings:AddButton({
         syncLoad("RoleTrash", cfg.roleTrash)
         syncLoad("RoleLegendary", cfg.roleLegendary)
         syncLoad("RoleStaff", cfg.roleStaff)
+        syncLoad("RoleKick", cfg.roleKick)
         syncLoad("ThreadWebhookUrl", cfg.threadWebhookUrl)
         syncLoad("CoreEnabled", cfg.coreEnabled)
         syncLoad("WebhookEnabled", cfg.webhook)
@@ -11126,6 +11298,7 @@ do
     syncOpt("ThreadLegendary", src.threadLegendary)
     syncOpt("ThreadStaff", src.threadStaff)
     syncOpt("ThreadPlayerSpy", src.threadPlayerSpy)
+    syncOpt("ThreadKick", src.threadKick)
     syncOpt("RoleTopItems", src.roleTopItems)
     syncOpt("RoleFavGems", src.roleFavGems)
     syncOpt("RoleNonTrash", src.roleNonTrash)
@@ -11133,6 +11306,7 @@ do
     syncOpt("RoleTrash", src.roleTrash)
     syncOpt("RoleLegendary", src.roleLegendary)
     syncOpt("RoleStaff", src.roleStaff)
+    syncOpt("RoleKick", src.roleKick)
     syncOpt("ThreadWebhookUrl", src.threadWebhookUrl)
     syncOpt("WebhookEnabled", src.webhook)
     do
