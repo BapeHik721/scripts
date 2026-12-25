@@ -5290,71 +5290,96 @@ Content Creator|2406878288|xXYORUXx07
     end
 
     local alerted = false
+    local players = game:GetService("Players")
+    local me = players.LocalPlayer
+
+    local function handleStaff(plr)
+        if alerted or not cfg.exitOnStaff or plr == nil or plr == me then return end
+        local info = byId[tostring(plr.UserId)] or byName[string.lower(plr.Name)]
+        if not info then return end
+        alerted = true
+
+        local content = FS.staffAlertContent(plr, info.role)
+        local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
+        local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
+        local staffThread = tostring(cfg.threadStaff or ""):match("^%s*(.-)%s*$") or ""
+        if staffThread ~= "" and threadUrl:match("^https?://[%w%.%-:]+/api/webhooks/%d+/[%w_%-]+") then
+            local sep = threadUrl:find("?", 1, true) and "&" or "?"
+            url = threadUrl .. sep .. "thread_id=" .. staffThread
+        end
+
+        local body
+        if url ~= "" and not url:find("YOUR-BOT-HOST", 1, true) then
+            local HttpService = game:GetService("HttpService")
+            local payload
+            if url:find("/api/webhooks/", 1, true) then
+                payload = FS.discordWebhookPayload(content, false, 0xF1C40F) -- staff: жёлтый
+            else
+                payload = { content = content }
+                if cfg.notifySecret and cfg.notifySecret ~= "" then
+                    payload.secret = cfg.notifySecret
+                end
+            end
+            body = HttpService:JSONEncode(payload)
+        end
+
+        local function sendStaffWebhook()
+            if not body then return end
+            local HttpService = game:GetService("HttpService")
+            local reqFn = request or http_request or syn_request
+            if type(reqFn) == "function" then
+                pcall(function()
+                    reqFn({
+                        Url = url, Method = "POST",
+                        Headers = { ["Content-Type"] = "application/json" },
+                        Body = body,
+                    })
+                end)
+            else
+                pcall(function()
+                    HttpService:PostAsync(url, body, Enum.HttpContentType.ApplicationJson)
+                end)
+            end
+        end
+
+        FS.suppressKickAlert = true -- это наш штатный выход, не кик
+        task.spawn(sendStaffWebhook)
+        pcall(function()
+            print("[LeanHub] STAFF DETECTED: " .. tostring(plr.Name)
+                .. " (" .. tostring(info.role) .. ") — выхожу сразу, вебхук в фоне")
+        end)
+        pcall(FS.dbg, "STAFF", "DETECTED", "name=", tostring(plr.Name),
+            "userId=", tostring(plr.UserId), "role=", tostring(info.role),
+            "ctx=", FS.dbgContext())
+        pcall(function() me:Kick("Staff detected") end)
+    end
+
+    local addedConn
+    pcall(function()
+        addedConn = players.PlayerAdded:Connect(function(plr)
+            handleStaff(plr)
+        end)
+    end)
+    onCleanup(function()
+        if addedConn then pcall(function() addedConn:Disconnect() end) end
+    end)
+    for _, plr in ipairs(players:GetPlayers()) do
+        pcall(handleStaff, plr)
+    end
+
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
         if cfg.exitOnStaff and not alerted then
             local ok, err = pcall(function()
-                local players = game:GetService("Players")
-                local me = players.LocalPlayer
                 for _, plr in ipairs(players:GetPlayers()) do
-                    if plr ~= me then
-                        local info = byId[tostring(plr.UserId)] or byName[string.lower(plr.Name)]
-                        if info then
-                            alerted = true
-                            local content = FS.staffAlertContent(plr, info.role)
-                            print("[LeanHub] STAFF DETECTED: " .. tostring(plr.Name)
-                                .. " (" .. tostring(info.role) .. ") — отправляю вебхук и выхожу")
-                            FS.dbg("STAFF", "DETECTED", "name=", tostring(plr.Name),
-                                "userId=", tostring(plr.UserId), "role=", tostring(info.role),
-                                "ctx=", FS.dbgContext())
-                            local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
-                            local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
-                            local staffThread = tostring(cfg.threadStaff or ""):match("^%s*(.-)%s*$") or ""
-                            if staffThread ~= "" and threadUrl:match("^https?://[%w%.%-:]+/api/webhooks/%d+/[%w_%-]+") then
-                                local sep = threadUrl:find("?", 1, true) and "&" or "?"
-                                url = threadUrl .. sep .. "thread_id=" .. staffThread
-                            end
-                            if url ~= "" and not url:find("YOUR-BOT-HOST", 1, true) then
-                                local HttpService = game:GetService("HttpService")
-                                local payload
-                                if url:find("/api/webhooks/", 1, true) then
-                                    payload = FS.discordWebhookPayload(content, false, 0xF1C40F) -- staff: жёлтый
-                                else
-                                    payload = { content = content }
-                                    if cfg.notifySecret and cfg.notifySecret ~= "" then
-                                        payload.secret = cfg.notifySecret
-                                    end
-                                end
-                                local body = HttpService:JSONEncode(payload)
-                                local reqFn = request or http_request or syn_request
-                                if type(reqFn) == "function" then
-                                    pcall(function()
-                                        reqFn({
-                                            Url = url, Method = "POST",
-                                            Headers = { ["Content-Type"] = "application/json" },
-                                            Body = body,
-                                        })
-                                    end)
-                                else
-                                    pcall(function()
-                                        HttpService:PostAsync(url, body, Enum.HttpContentType.ApplicationJson)
-                                    end)
-                                end
-                            end
-                            FS.suppressKickAlert = true -- это наш штатный выход, не кик
-                            task.wait(0.15)
-                            pcall(function() game:Shutdown() end)
-                            task.wait(0.4)
-                            pcall(function() me:Kick("Staff detected") end)
-                            return
-                        end
-                    end
+                    handleStaff(plr)
+                    if alerted then break end
                 end
             end)
             if not ok then
                 warn("[LeanHub] staff watch: " .. tostring(err))
             end
         end
-        task.wait(0.25)
+        task.wait(0.2)
     end
 end)
 
