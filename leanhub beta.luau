@@ -366,22 +366,9 @@ local EN = {
     ["Покупает и сразу открывает выбранные кейсы за $, не тратя резерв"] = "Buys and immediately opens selected $ cases without touching your reserve",
     ["Резерв денег"] = "Money reserve",
     ["Не покупать кейсы, если после покупки останется меньше этой суммы ($)"] = "Do not buy a case if it would leave less than this amount ($)",
-    ["Покупать: Series 4 Heavy — $20000"] = "Buy: Series 4 Heavy — $20000",
-    ["Авто-покупка и открытие кейса Series 4 Heavy"] = "Auto-buy and open the Series 4 Heavy case",
-    ["Покупать: Series 4 Light — $10000"] = "Buy: Series 4 Light — $10000",
-    ["Авто-покупка и открытие кейса Series 4 Light"] = "Auto-buy and open the Series 4 Light case",
-    ["Покупать: Series 3 Heavy — $20000"] = "Buy: Series 3 Heavy — $20000",
-    ["Авто-покупка и открытие кейса Series 3 Heavy"] = "Auto-buy and open the Series 3 Heavy case",
-    ["Покупать: Series 3 Light — $10000"] = "Buy: Series 3 Light — $10000",
-    ["Авто-покупка и открытие кейса Series 3 Light"] = "Auto-buy and open the Series 3 Light case",
-    ["Покупать: Series 2 Heavy — $20000"] = "Buy: Series 2 Heavy — $20000",
-    ["Авто-покупка и открытие кейса Series 2 Heavy"] = "Auto-buy and open the Series 2 Heavy case",
-    ["Покупать: Series 2 Light — $10000"] = "Buy: Series 2 Light — $10000",
-    ["Авто-покупка и открытие кейса Series 2 Light"] = "Auto-buy and open the Series 2 Light case",
-    ["Покупать: Series 1 Heavy — $20000"] = "Buy: Series 1 Heavy — $20000",
-    ["Авто-покупка и открытие кейса Series 1 Heavy"] = "Auto-buy and open the Series 1 Heavy case",
-    ["Покупать: Series 1 Light — $10000"] = "Buy: Series 1 Light — $10000",
-    ["Авто-покупка и открытие кейса Series 1 Light"] = "Auto-buy and open the Series 1 Light case",
+    ["Какие кейсы покупать"] = "Cases to buy",
+    ["Выберите один или несколько кейсов за $ (не пряники)"] = "Select one or more $ cases (not gingerbread)",
+    ["Кейсы не выбраны"] = "No cases selected",
 }
 
 local function tr(s)
@@ -928,28 +915,57 @@ local function makeRayfieldTab(FluentRef, rayTab, title)
 
     function tab:AddDropdown(id, props)
         local options = props.Options or {}
+        local multi = props.MultiSelect == true or props.multiSelect == true or props.MultipleOptions == true
         local default = props.Default
-        if default == nil then default = options[1] end
-        local entry = { Value = default }
+        if default == nil then
+            default = multi and {} or options[1]
+        elseif multi then
+            if type(default) ~= "table" then default = { default } end
+        elseif type(default) == "table" then
+            default = default[1]
+        end
+        local entry = { Value = multi and table.clone(default) or default, Multi = multi }
         local el
         local okCall = pcall(function()
             el = rayTab:CreateDropdown({
                 name = tr(props.Title), description = tr(props.Description),
                 options = options, value = default, flag = id,
+                multiSelect = multi,
+                placeholder = props.Placeholder and tr(props.Placeholder) or nil,
                 callback = function(v)
-                    local val = v
-                    if type(val) == "table" then val = val[1] or val[#val] end
-                    entry.Value = val
-                    if props.Callback then props.Callback(val) end
+                    if multi then
+                        local val = type(v) == "table" and table.clone(v) or {}
+                        entry.Value = val
+                        if props.Callback then props.Callback(val) end
+                    else
+                        local val = type(v) == "table" and (v[1] or v[#v]) or v
+                        entry.Value = val
+                        if props.Callback then props.Callback(val) end
+                    end
                 end,
             })
         end)
         if okCall and el then registerElement(el, props) end
         function entry:SetValue(v)
-            self.Value = v
-            if el then
-                pcall(function() el:Set(v, true) end)
+            local val = v
+            if multi then
+                if type(val) ~= "table" then val = val ~= nil and { val } or {} end
+                self.Value = table.clone(val)
+            else
+                if type(val) == "table" then val = val[1] end
+                self.Value = val
             end
+            if el then
+                pcall(function() el:Set(val, true) end)
+            end
+        end
+        function entry:Refresh(opts)
+            if el and el.Refresh then
+                pcall(function() el:Refresh(opts or options) end)
+            end
+        end
+        function entry:SetVisible(v)
+            if el and el.SetVisible then pcall(function() el:SetVisible(v == true) end) end
         end
         function entry:OnChanged(fn)
             if el and el.OnChanged then el:OnChanged(fn) end
@@ -7430,6 +7446,44 @@ do
         { key = "HeavyWeapons", name = "Series 1 Heavy", price = 20000 },
         { key = "SmallArms", name = "Series 1 Light", price = 10000 },
     }
+    do
+        local labels, byLabel, byKey = {}, {}, {}
+        for _, c in ipairs(FS.autoCaseList) do
+            local label = c.name .. " — $" .. tostring(c.price)
+            table.insert(labels, label)
+            byLabel[label] = c.key
+            byKey[c.key] = label
+        end
+        FS.autoCaseLabels = labels
+        FS.autoCaseLabelToKey = byLabel
+        FS.autoCaseKeyToLabel = byKey
+    end
+    FS.caseLabelsFromPick = function(pick)
+        local out = {}
+        if type(pick) ~= "table" then return out end
+        for _, c in ipairs(FS.autoCaseList or {}) do
+            if pick[c.key] then
+                table.insert(out, (FS.autoCaseKeyToLabel and FS.autoCaseKeyToLabel[c.key]) or c.name)
+            end
+        end
+        return out
+    end
+    FS.casePickFromLabels = function(list)
+        local out = {}
+        local map = FS.autoCaseLabelToKey or {}
+        if type(list) ~= "table" then return out end
+        for _, label in ipairs(list) do
+            local key = map[label]
+            if not key then
+                local name = tostring(label):match("^(.-)%s+—%s+%$")
+                for _, c in ipairs(FS.autoCaseList or {}) do
+                    if c.name == name or c.key == label then key = c.key break end
+                end
+            end
+            if key then out[key] = true end
+        end
+        return out
+    end
     FS.autoCasesState = { nextAt = 0, rr = 0, caseNextAt = {}, completed = {}, pendingKey = nil, pendingCount = 0, pendingTries = 0 }
     FS.dealerState = { nextAt = 0, fails = 0 }
     FS.airdropState = { nextThrowAt = 0, nextLootAt = 0, models = setmetatable({}, { __mode = "k" }) }
@@ -8276,9 +8330,7 @@ do
             if o and o.SetVisible then pcall(function() o:SetVisible(on) end) end
         end
         vis("AutoCasesReserve")
-        for _, c in ipairs(FS.autoCaseList or {}) do
-            vis("AutoCase_" .. c.key)
-        end
+        vis("AutoCasesPick")
     end
 end
 
@@ -8326,24 +8378,21 @@ Tabs.AutoFarm:AddSlider("AutoCasesReserve", {
     end,
 })
 
-;(function()
-    local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
-    for _, c in ipairs(FS.autoCaseList or {}) do
-        Tabs.AutoFarm:AddToggle("AutoCase_" .. c.key, {
-            Title = "Покупать: " .. c.name .. " — $" .. tostring(c.price),
-            Description = "Авто-покупка и открытие кейса " .. c.name,
-            Default = picks[c.key] == true,
-            Callback = function(state)
-                if type(cfg.autoCasesPick) ~= "table" then cfg.autoCasesPick = {} end
-                cfg.autoCasesPick[c.key] = state == true
-                scheduleConfigSave(0.35)
-            end,
-        })
-    end
-    if Window.ApplyAutoCasesVisibility then
-        Window.ApplyAutoCasesVisibility(cfg.autoCases == true)
-    end
-end)()
+Tabs.AutoFarm:AddDropdown("AutoCasesPick", {
+    Title = "Какие кейсы покупать",
+    Description = "Выберите один или несколько кейсов за $ (не пряники)",
+    Placeholder = "Кейсы не выбраны",
+    MultiSelect = true,
+    Options = FS.autoCaseLabels or {},
+    Default = FS.caseLabelsFromPick(cfg.autoCasesPick),
+    Callback = function(selected)
+        cfg.autoCasesPick = FS.casePickFromLabels(selected)
+        scheduleConfigSave(0.35)
+    end,
+})
+if Window.ApplyAutoCasesVisibility then
+    Window.ApplyAutoCasesVisibility(cfg.autoCases == true)
+end
 
 Tabs.AutoFarm:AddToggle("ChristmasMode", {
     Title = "Рождественский режим",
@@ -11732,12 +11781,8 @@ Tabs.Settings:AddButton({
         syncReset("AutoSellDealer", false)
         syncReset("AutoCases", false)
         syncReset("AutoCasesReserve", 30000)
-        do
-            for _, c in ipairs(FS.autoCaseList or {}) do
-                syncReset("AutoCase_" .. c.key, c.key == "Series4Heavy")
-            end
-            if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(false) end
-        end
+        syncReset("AutoCasesPick", FS.caseLabelsFromPick({ Series4Heavy = true }))
+        if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(false) end
         syncReset("ChristmasMode", false)
         syncReset("MinGingerbread", 100)
         syncReset("ExitOnStaff", false)
@@ -11835,13 +11880,8 @@ Tabs.Settings:AddButton({
         syncLoad("AutoSellDealer", cfg.autoSellDealer == true)
         syncLoad("AutoCases", cfg.autoCases == true)
         syncLoad("AutoCasesReserve", tonumber(cfg.autoCasesReserve) or 30000)
-        do
-            local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
-            for _, c in ipairs(FS.autoCaseList or {}) do
-                syncLoad("AutoCase_" .. c.key, picks[c.key] == true)
-            end
-            if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(cfg.autoCases == true) end
-        end
+        syncLoad("AutoCasesPick", FS.caseLabelsFromPick(cfg.autoCasesPick))
+        if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(cfg.autoCases == true) end
         syncLoad("ChristmasMode", cfg.christmasMode)
         syncLoad("MinGingerbread", cfg.minGingerbread)
         syncLoad("ExitOnStaff", cfg.exitOnStaff)
@@ -11935,13 +11975,8 @@ do
     syncOpt("AutoSellDealer", src.autoSellDealer == true)
     syncOpt("AutoCases", src.autoCases == true)
     syncOpt("AutoCasesReserve", tonumber(src.autoCasesReserve) or 30000)
-    do
-        local picks = type(src.autoCasesPick) == "table" and src.autoCasesPick or {}
-        for _, c in ipairs(FS.autoCaseList or {}) do
-            syncOpt("AutoCase_" .. c.key, picks[c.key] == true)
-        end
-        if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(src.autoCases == true) end
-    end
+    syncOpt("AutoCasesPick", FS.caseLabelsFromPick(src.autoCasesPick))
+    if Window.ApplyAutoCasesVisibility then Window.ApplyAutoCasesVisibility(src.autoCases == true) end
     syncOpt("ChristmasMode", src.christmasMode)
     syncOpt("MinGingerbread", src.minGingerbread)
     syncOpt("CoreEnabled", src.coreEnabled)
