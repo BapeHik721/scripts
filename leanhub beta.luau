@@ -611,6 +611,24 @@ if genv.__OhioPickups then
     pcall(function() genv.__OhioPickups:Destroy() end)
     genv.__OhioPickups = nil
 end
+-- снимаем Heartbeat-pin со ВСЕХ прошлых экземпляров stealth (после reload они
+-- могли остаться и дёргать персонажа обратно, ломая телепорты/покупки)
+do
+    local pins = genv.__OhioStealthPins
+    if type(pins) == "table" then
+        for _, old in ipairs(pins) do
+            if type(old) == "table" and type(old.unpin) == "function" then
+                pcall(old.unpin)
+            end
+        end
+        table.clear(pins)
+    end
+    local oldFs = genv.__OhioFarmState
+    if type(oldFs) == "table" and type(oldFs.stealth) == "table"
+        and type(oldFs.stealth.unpin) == "function" then
+        pcall(oldFs.stealth.unpin)
+    end
+end
 -- гасим прошлый экземпляр Fluent (иначе его планировщик продолжит работать)
 if type(genv.Fluent) == "table" and genv.Fluent.Destroy then
     pcall(function() genv.Fluent:Destroy() end)
@@ -2128,6 +2146,14 @@ do
     end
 
     FS.stealth = S
+    do
+        local reg = getgenv().__OhioStealthPins
+        if type(reg) ~= "table" then
+            reg = {}
+            getgenv().__OhioStealthPins = reg
+        end
+        table.insert(reg, S)
+    end
     onCleanup(function()
         S.unpin()
     end)
