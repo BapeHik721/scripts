@@ -7734,6 +7734,10 @@ do
                 ms.nextAt = os.clock() + 0.4
                 return false
             end
+            -- обычный аирдроп = 2 лута на игрока, Santa airdrop (Santadrop) = 4
+            local mname = string.lower(tostring(model.Name or ""))
+            local aname = string.lower(tostring(prompt.ActionText or ""))
+            local maxLoots = (mname:find("santa", 1, true) or aname:find("santa", 1, true)) and 4 or 2
             local part = prompt.Parent
             local ppos = (part and part:IsA("BasePart") and part.Position) or modelPosOf(model) or Vector3.zero
             local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -7753,11 +7757,13 @@ do
             end
             prompt = activePrompt(model)
             if not prompt then
-                ms.fires += 1
-                ms.done = true
+                -- промпт мог временно отключиться (анимация/пауза между лутами) —
+                -- не считаем это лутом и не закрываем аирдроп, просто пробуем позже
                 if moved and FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
-                FS.dbg("AIRDROP", "looted (prompt gone)", "model=", tostring(model.Name),
-                    "fromSpot=", tostring(not moved), "ctx=", FS.dbgContext())
+                ms.nextAt = os.clock() + 0.5
+                FS.dbg("AIRDROP", "prompt vanished while approaching, retry later",
+                    "model=", tostring(model.Name), "fires=", tostring(ms.fires),
+                    "ctx=", FS.dbgContext())
                 return true
             end
             local before = invSig()
@@ -7771,10 +7777,10 @@ do
             if changed or gone then
                 ms.fires += 1
                 ms.fails = 0
-                if gone or ms.fires >= 2 then ms.done = true else ms.nextAt = os.clock() + 0.45 end
+                if gone or ms.fires >= maxLoots then ms.done = true else ms.nextAt = os.clock() + 0.45 end
                 print("[LeanHub] airdrop: лут получен (" .. tostring(model.Name) .. ")")
                 FS.dbg("AIRDROP", "looted", "model=", tostring(model.Name),
-                    "fromSpot=", tostring(not moved), "fires=", tostring(ms.fires),
+                    "fromSpot=", tostring(not moved), "fires=", tostring(ms.fires), "/", tostring(maxLoots),
                     "changed=", tostring(changed), "gone=", tostring(gone),
                     "dist=", string.format("%.0f", dist), "ctx=", FS.dbgContext())
                 return true
