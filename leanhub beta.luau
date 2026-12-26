@@ -5456,16 +5456,14 @@ Content Creator|2406878288|xXYORUXx07
         pcall(FS.dbg, "STAFF", "DETECTED", "name=", tostring(plr.Name),
             "userId=", tostring(plr.UserId), "role=", tostring(info.role),
             "ctx=", FS.dbgContext())
+        -- Сначала выходим из сервера (Kick), потом крашим игру.
         selfKickNow()
-        task.delay(0.5, function()
-            if stopped or me.Parent == nil then return end
-            selfKickNow()
-            task.wait(0.35)
-            if stopped or me.Parent == nil then return end
-            -- Kick did not disconnect this client: halt all loops in this
-            -- instance only so it stops farming instead of staying in front of staff.
-            pcall(FS.dbg, "STAFF", "KICK_FAILED", "halting local instance only", "ctx=", FS.dbgContext())
-            stopped = true
+        pcall(FS.dbg, "STAFF", "CRASH", "Shutdown after kick",
+            "stillParent=", tostring(me.Parent ~= nil), "ctx=", FS.dbgContext())
+        pcall(function() game:Shutdown() end)
+        task.spawn(function()
+            task.wait(0.05)
+            pcall(function() game:Shutdown() end)
         end)
     end
 
@@ -7488,6 +7486,34 @@ do
     FS.dealerState = { nextAt = 0, fails = 0 }
     FS.airdropState = { nextThrowAt = 0, nextLootAt = 0, models = setmetatable({}, { __mode = "k" }) }
 
+    -- ForceField (спавн-щит) на персонаже: идём вперёд 0.5 c, чтобы он пропал
+    FS.walkOffForceFieldStep = function()
+        if not cfg.farm then return false end
+        local c = LP.Character
+        local humC = c and c:FindFirstChildOfClass("Humanoid")
+        if not (c and humC and humC.Health > 0) then return false end
+        if not c:FindFirstChildOfClass("ForceField") then return false end
+        local VIM = game:GetService("VirtualInputManager")
+        local function key(down)
+            pcall(function()
+                VIM:SendKeyEvent(down, Enum.KeyCode.W, false, game)
+            end)
+        end
+        key(true)
+        task.delay(0.65, function() key(false) end)
+        local okWait, waitErr = pcall(task.wait, 0.5)
+        if not okWait then
+            key(false)
+        end
+        key(false)
+        if FS.dbg then
+            local still = LP.Character and LP.Character:FindFirstChildOfClass("ForceField") ~= nil
+            pcall(FS.dbg, "SHIELD", "walked forward 0.5s", "still=", tostring(still),
+                "err=", tostring(waitErr), "ctx=", FS.dbgContext())
+        end
+        return true
+    end
+
     -- Авто-покупка и открытие кейсов за $ с резервом денег
     FS.autoCasesStep = function()
         if stopped or dead() then return false end
@@ -7901,6 +7927,13 @@ task.spawn(function()
             -- а к целям телепортируется только под карту прямо под ними
             if FS.stealth and FS.stealth.isEnabled() then
                 FS.stealth.safeZone()
+            end
+
+            -- 0.1: ForceField (щит) на персонаже — идём вперёд 0.5 c, чтобы он пропал
+            if FS.walkOffForceFieldStep and FS.walkOffForceFieldStep() then
+                if christmasAutoTick then christmasAutoTick() end
+                did = true
+                return
             end
 
             -- 0. здоровье — абсолютный приоритет
