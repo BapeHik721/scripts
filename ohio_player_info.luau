@@ -476,7 +476,7 @@ local Window = Rayfield:CreateWindow({
     name = "Ohio Player Info",
     subtitle = "Инспектор игроков сервера",
     sidebarLayout = true,
-    showName = true,
+    showName = "Player Info",
 })
 
 local playersTab = Window:CreateTab({ name = "Игроки" })
