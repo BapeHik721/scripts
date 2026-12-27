@@ -7,11 +7,18 @@ local RunService = game:GetService("RunService")
 
 local LP = Players.LocalPlayer
 
--- после queue_on_teleport скрипт может стартовать ДО прогрузки карты: ждём workspace.Game
-if not workspace:FindFirstChild("Game") then
-    local waitDeadline = os.clock() + 45
-    while not workspace:FindFirstChild("Game") and os.clock() < waitDeadline do
+-- Auto Execute в Real запускает скрипт сразу после входа в игровую сессию:
+-- Players.LocalPlayer и workspace.Game в этот момент могут быть ещё nil.
+-- Ждём оба, иначе LP остаётся nil и скрипт падает на инициализации (без функций).
+if not LP or not workspace:FindFirstChild("Game") then
+    local bootDeadline = os.clock() + 60
+    while (not LP or not workspace:FindFirstChild("Game")) and os.clock() < bootDeadline do
         task.wait(0.25)
+        LP = LP or Players.LocalPlayer
+    end
+    if not LP then
+        warn("[LeanHub] LocalPlayer не появился — запуск прерван")
+        return
     end
     if not workspace:FindFirstChild("Game") then
         warn("[LeanHub] нет workspace.Game — это не та игра?")
