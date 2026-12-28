@@ -2984,6 +2984,11 @@ do
             local kc = door:GetAttribute("keycardName")
             if (kc == "militaryArmory" or kc == "policeArmory")
                 and door:GetAttribute("isOpen") ~= true then
+                local zoneName = (kc == "militaryArmory") and "MilitaryRobbery" or "ArmoryRobbery"
+                local zone = workspace:FindFirstChild(zoneName)
+                if zone and model:IsDescendantOf(zone) then
+                    return kc
+                end
                 local part = door.PrimaryPart or door:FindFirstChild("Base")
                     or door:FindFirstChildWhichIsA("BasePart", true)
                 local dp = (part and part.Position) or pivotPos(door)
