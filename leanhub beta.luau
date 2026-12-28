@@ -12354,8 +12354,39 @@ do
             end)
         end
 
+        -- raw main у GitHub кешируется на 5 минут, поэтому берём актуальный
+        -- commit SHA через API и качаем файл по закреплённой ссылке
+        local RELOAD_URL_FILE = "ohio_script_url.txt"
+        local function resolveReloadUrl()
+            local ts = tostring(nowTime())
+            local okApi, body = pcall(function()
+                return game:HttpGet("https://api.github.com/repos/BapeHik721/scripts/git/ref/heads/main?t=" .. ts)
+            end)
+            if okApi and type(body) == "string" and body ~= "" then
+                local okj, data = pcall(function()
+                    return HttpService:JSONDecode(body)
+                end)
+                local sha = okj and type(data) == "table" and type(data.object) == "table"
+                    and data.object.sha or nil
+                if type(sha) == "string" and sha:match("^[0-9a-fA-F]+$") then
+                    local url = "https://raw.githubusercontent.com/BapeHik721/scripts/"
+                        .. sha .. "/leanhub%20beta.luau"
+                    pcall(writefile, RELOAD_URL_FILE, url)
+                    return url
+                end
+            end
+            local okCache, cached = pcall(readfile, RELOAD_URL_FILE)
+            if okCache and type(cached) == "string" then
+                cached = cached:match("^%s*(.-)%s*$") or ""
+                if cached:match("^https://raw%.githubusercontent%.com/BapeHik721/scripts/") then
+                    return cached
+                end
+            end
+            return OHIO_LOADSTRING_URL .. "?t=" .. ts
+        end
+
         local function queueReload()
-            local url = OHIO_LOADSTRING_URL .. "?t=" .. tostring(nowTime())
+            local url = resolveReloadUrl()
             local text = "getgenv().LeanHubAutoFarm = true\nloadstring(game:HttpGet("
                 .. string.format("%q", url) .. "))()"
             clearTeleportQueue()
