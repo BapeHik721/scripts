@@ -329,6 +329,8 @@ local EN = {
     ["Сколько максимум секунд в проходе выполнять Christmas-действия"] = "Max seconds per pass to perform Christmas actions",
     ["Выход при встрече админа"] = "Exit on staff encounter",
     ["Если в игре есть игрок из стаффа группы — отправить вебхук и выйти из игры"] = "If a group staff member is in the server — send a webhook and leave the game",
+    ["ServerHop вместо выхода"] = "ServerHop instead of leaving",
+    ["При встрече со стаффом не выходить из игры, а отправить вебхук и перейти на другой сервер (ServerHop)"] = "When meeting staff, do not leave the game — send a webhook and hop to another server (ServerHop)",
     ["Вебхук для тредов (только Discord)"] = "Thread webhook (Discord only)",
     ["Покупка Gem Cabinet"] = "Buy Gem Cabinet",
     ["К витрине Gem Cabinet в магазине мебели (FurnitureOnSale)"] = "To the Gem Cabinet display in the furniture store (FurnitureOnSale)",
@@ -1129,7 +1131,7 @@ local cfg = {
     interval = 1,       -- как часто искать избранное, сек
 
     farm = false,       -- ГЛАВНЫЙ выключатель автофарма
-    separateServers = true, -- разводить клиенты LeanHub по разным серверам через общий реестр workspace
+    separateServers = false, -- разводить клиенты LeanHub по разным серверам через общий реестр workspace (включается в настройках)
     farmBank = true,    -- цикл 1: банк
     farmJewelry = true, -- цикл: ювелирка (rubbles TNT + любимые гемы из витрин)
     farmSafe = true,    -- цикл 2: сейфы и сундуки
@@ -1142,6 +1144,7 @@ local cfg = {
     notifySecret = "",  -- общий секрет с ботом (если задан на хосте)
     threadWebhookUrl = "", -- отдельный Discord webhook для отправки сообщений в треды по thread_id
     exitOnStaff = false, -- выход из игры + вебхук при встрече игрока из стаффа группы
+    staffServerHop = false, -- при встрече со стаффом: ServerHop на другой сервер вместо выхода из игры
     stealthMode = true, -- антидетект: случайные задержки вместо ровных интервалов
     stealthFarm = true, -- скрытный автофарм: действия под картой под целью или из сейф-зоны
     jumpEnabled = true, -- авто-прыжок при посадке: если персонаж сел — сразу встаёт
@@ -5445,10 +5448,6 @@ Content Creator|2406878288|xXYORUXx07
             end
         end
 
-        FS.suppressKickAlert = true -- это наш штатный выход, не кик
-        -- Self-kick is strictly local to THIS Roblox client (LocalPlayer:Kick).
-        -- Never call game:Shutdown() or write any shared flag here, so other
-        -- running instances/accounts keep farming unaffected.
         local function selfKickNow()
             FS.suppressKickAlert = true
             local raw = FS.kickOldFunction or FS.rawKick
@@ -5459,13 +5458,38 @@ Content Creator|2406878288|xXYORUXx07
             return pcall(function() me:Kick("Staff detected") end)
         end
         task.spawn(sendStaffWebhook)
+        local useHop = cfg.staffServerHop == true
         pcall(function()
             print("[LeanHub] STAFF DETECTED: " .. tostring(plr.Name)
-                .. " (" .. tostring(info.role) .. ") — выхожу сразу, вебхук в фоне")
+                .. " (" .. tostring(info.role) .. ") — "
+                .. (useHop and "serverhop вместо выхода, вебхук в фоне" or "выхожу сразу, вебхук в фоне"))
         end)
         pcall(FS.dbg, "STAFF", "DETECTED", "name=", tostring(plr.Name),
             "userId=", tostring(plr.UserId), "role=", tostring(info.role),
+            "mode=", useHop and "serverhop" or "leave",
             "ctx=", FS.dbgContext())
+
+        if useHop then
+            local waitFn = os.clock() + 2
+            while type(FS.staffHop) ~= "function" and not stopped and os.clock() < waitFn do
+                task.wait(0.05)
+            end
+            local okHop, hopRes = false, false
+            if type(FS.staffHop) == "function" then
+                okHop, hopRes = pcall(FS.staffHop, plr, info.role)
+            end
+            if okHop and hopRes == true then
+                return
+            end
+            warn("[LeanHub] STAFF: serverhop не сработал — выхожу из игры")
+            pcall(FS.dbg, "STAFF", "HOPFAIL", "ok=", tostring(okHop), "res=", tostring(hopRes),
+                "ctx=", FS.dbgContext())
+        end
+
+        FS.suppressKickAlert = true -- это наш штатный выход, не кик
+        -- Self-kick is strictly local to THIS Roblox client (LocalPlayer:Kick).
+        -- Never call game:Shutdown() or write any shared flag here, so other
+        -- running instances/accounts keep farming unaffected.
         -- Сначала выходим из сервера (Kick), потом крашим игру.
         selfKickNow()
         pcall(FS.dbg, "STAFF", "CRASH", "Shutdown after kick",
@@ -8253,16 +8277,6 @@ Tabs.AutoFarm:AddToggle("FarmMaster", {
             Content = state and "включён" or "выключен",
             Duration = 2,
         })
-    end,
-})
-
-Tabs.AutoFarm:AddToggle("SeparateServers", {
-    Title = "Разные серверы (реестр)",
-    Description = "Клиенты LeanHub записывают свой сервер в общий реестр workspace и автоматически уходят на свободный сервер, если оказались на одном сервере с другим клиентом",
-    Default = cfg.separateServers ~= false,
-    Callback = function(state)
-        cfg.separateServers = state ~= false
-        scheduleConfigSave(0.35)
     end,
 })
 
@@ -11420,15 +11434,46 @@ Tabs.Settings:AddToggle("WebhookEnabled", {
     end,
 })
 
+Tabs.Settings:AddToggle("SeparateServers", {
+    Title = "Разные серверы (реестр)",
+    Description = "Клиенты LeanHub записывают свой сервер в общий реестр workspace и автоматически уходят на свободный сервер, если оказались на одном сервере с другим клиентом",
+    Default = cfg.separateServers == true,
+    Callback = function(state)
+        cfg.separateServers = state == true
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.Settings:AddToggle("ExitOnStaff", {
     Title = "Выход при встрече админа",
     Description = "Если в игре есть игрок из стаффа группы — отправить вебхук и выйти из игры",
     Default = cfg.exitOnStaff == true,
     Callback = function(state)
         cfg.exitOnStaff = state
+        local sh = Options and Options.StaffServerHop
+        if sh and sh.SetVisible then
+            pcall(function() sh:SetVisible(state == true) end)
+        end
         scheduleConfigSave(0.35)
     end,
 })
+
+Tabs.Settings:AddToggle("StaffServerHop", {
+    Title = "ServerHop вместо выхода",
+    Description = "При встрече со стаффом не выходить из игры, а отправить вебхук и перейти на другой сервер (ServerHop)",
+    Default = cfg.staffServerHop == true,
+    Callback = function(state)
+        cfg.staffServerHop = state == true
+        scheduleConfigSave(0.35)
+    end,
+})
+
+do
+    local sh = Options and Options.StaffServerHop
+    if sh and sh.SetVisible then
+        pcall(function() sh:SetVisible(cfg.exitOnStaff == true) end)
+    end
+end
 
 Tabs.Settings:AddToggle("StealthMode", {
     Title = "Stealth-режим (антидетект)",
@@ -11753,12 +11798,13 @@ Tabs.Settings:AddButton({
         cfg.autoCasesReserve = 30000
         cfg.autoCasesPick = { Series4Heavy = true }
         cfg.exitOnStaff = false
+        cfg.staffServerHop = false
         cfg.stealthMode = true
         cfg.jumpEnabled = true
         cfg.lowResource = false
         cfg.stealthFarm = true
         cfg.farm = false
-        cfg.separateServers = true
+        cfg.separateServers = false
         if FS.lowResource then
             FS.lowResource.apply(false)
         end
@@ -11810,7 +11856,7 @@ Tabs.Settings:AddButton({
         syncReset("SortDistance", true)
         syncReset("PickupFilter", "")
         syncReset("FarmMaster", false)
-        syncReset("SeparateServers", true)
+        syncReset("SeparateServers", false)
         syncReset("AutoFav", false)
         syncReset("AutoFavTeleport", true)
         syncReset("IndependentFavorites", true)
@@ -11847,6 +11893,7 @@ Tabs.Settings:AddButton({
         syncReset("ChristmasMode", false)
         syncReset("MinGingerbread", 100)
         syncReset("ExitOnStaff", false)
+        syncReset("StaffServerHop", false)
         syncReset("StealthMode", true)
         syncReset("JumpEnabled", true)
         syncReset("LowResource", false)
@@ -11874,6 +11921,10 @@ Tabs.Settings:AddButton({
             local mg = Options and Options.MinGingerbread
             if mg and mg.SetVisible then
                 pcall(function() mg:SetVisible(false) end)
+            end
+            local sh = Options and Options.StaffServerHop
+            if sh and sh.SetVisible then
+                pcall(function() sh:SetVisible(false) end)
             end
         end
         applyLanguage()
@@ -11920,7 +11971,7 @@ Tabs.Settings:AddButton({
         syncLoad("FarmCash", cfg.farmCash)
         syncLoad("FarmTreasureMap", cfg.farmTreasureMap)
         syncLoad("AutoUseBoxes", cfg.autoUseBoxes)
-        syncLoad("SeparateServers", cfg.separateServers ~= false)
+        syncLoad("SeparateServers", cfg.separateServers == true)
         syncLoad("HopBank", cfg.farmBank)
         syncLoad("HopSafe", cfg.farmSafe)
         syncLoad("HopMoney", cfg.farmCash)
@@ -11947,6 +11998,7 @@ Tabs.Settings:AddButton({
         syncLoad("ChristmasMode", cfg.christmasMode)
         syncLoad("MinGingerbread", cfg.minGingerbread)
         syncLoad("ExitOnStaff", cfg.exitOnStaff)
+        syncLoad("StaffServerHop", cfg.staffServerHop == true)
         syncLoad("StealthMode", cfg.stealthMode)
         syncLoad("JumpEnabled", cfg.jumpEnabled ~= false)
         syncLoad("LowResource", cfg.lowResource == true)
@@ -11977,6 +12029,10 @@ Tabs.Settings:AddButton({
             local mg = Options and Options.MinGingerbread
             if mg and mg.SetVisible then
                 pcall(function() mg:SetVisible(cfg.christmasMode == true) end)
+            end
+            local sh = Options and Options.StaffServerHop
+            if sh and sh.SetVisible then
+                pcall(function() sh:SetVisible(cfg.exitOnStaff == true) end)
             end
         end
         syncLoad("WebhookUrl", cfg.webhookUrl)
@@ -12016,7 +12072,7 @@ do
     syncOpt("FarmCash", src.farmCash)
     syncOpt("FarmTreasureMap", src.farmTreasureMap)
     syncOpt("AutoUseBoxes", src.autoUseBoxes)
-    syncOpt("SeparateServers", src.separateServers ~= false)
+    syncOpt("SeparateServers", src.separateServers == true)
     syncOpt("HopBank", src.farmBank)
     syncOpt("HopSafe", src.farmSafe)
     syncOpt("HopMoney", src.farmCash)
@@ -12044,6 +12100,7 @@ do
     syncOpt("MinGingerbread", src.minGingerbread)
     syncOpt("CoreEnabled", src.coreEnabled)
     syncOpt("ExitOnStaff", src.exitOnStaff)
+    syncOpt("StaffServerHop", src.staffServerHop == true)
     syncOpt("StealthMode", src.stealthMode)
     syncOpt("JumpEnabled", src.jumpEnabled ~= false)
     syncOpt("LowResource", src.lowResource == true)
@@ -12070,6 +12127,10 @@ do
         local mg = Options and Options.MinGingerbread
         if mg and mg.SetVisible then
             pcall(function() mg:SetVisible(src.christmasMode == true) end)
+        end
+        local sh = Options and Options.StaffServerHop
+        if sh and sh.SetVisible then
+            pcall(function() sh:SetVisible(src.exitOnStaff == true) end)
         end
     end
     syncOpt("WebhookUrl", src.webhookUrl)
@@ -12197,7 +12258,7 @@ do
         end
 
         local function isActiveConfig()
-            return cfg.separateServers ~= false and cfg.farm == true
+            return cfg.separateServers == true and cfg.farm == true
                 and not hopMode and not spyMode and not HEADLESS
                 and not Fluent.Unloaded
         end
@@ -12385,9 +12446,13 @@ do
             return OHIO_LOADSTRING_URL .. "?t=" .. ts
         end
 
-        local function queueReload()
+        local function queueReload(autoFarm)
             local url = resolveReloadUrl()
-            local text = "getgenv().LeanHubAutoFarm = true\nloadstring(game:HttpGet("
+            local head = "getgenv().LeanHubAutoFarm = true\n"
+            if autoFarm == false then
+                head = "getgenv().LeanHubAutoFarm = nil\nrawset(_G, \"LeanHubAutoFarm\", nil)\n"
+            end
+            local text = head .. "loadstring(game:HttpGet("
                 .. string.format("%q", url) .. "))()"
             clearTeleportQueue()
             return queueLoadstringOnTeleport(text)
@@ -12568,6 +12633,101 @@ do
             hopCooldownUntil = nowClock() + 15
             hopping = false
             dbgLog("hop failed after retries -> stay job=" .. cur)
+        end
+
+        -- ServerHop при встрече со стаффом (галочка «ServerHop вместо выхода»).
+        -- Возвращает true, если телепорт запущен/состоялся; false — если уйти не вышло.
+        FS.staffHop = function(staffPlr, staffRole)
+            local autoFarm = cfg.farm == true
+            local waitUntil = nowClock() + 5
+            while hopping and isAlive() and nowClock() < waitUntil do
+                task.wait(0.1)
+            end
+            if not isAlive() then return true end
+            if hopping then return false end
+            hopping = true
+            local myJob = tostring(game.JobId or "")
+            local regActive = isActiveConfig()
+            if regActive then writeReg("", "", "staffhop") end
+            local exclude = {}
+            local staffName = staffPlr and tostring(staffPlr.Name) or "?"
+            for attempt = 1, 4 do
+                if not isAlive() then return true end
+                local peers = readPeers()
+                local target = pickFreeServer(peers, exclude)
+                if target then
+                    if regActive then writeReg("", target, "staffhop") end
+                    local queued = queueReload(autoFarm)
+                    if queued then
+                        local original = tostring(game.JobId or "")
+                        local tpFailed, tpFailMsg = false, nil
+                        local tpConn = nil
+                        pcall(function()
+                            tpConn = TeleportService.TeleportInitFailed:Connect(function(plr, result, err)
+                                if plr == LP then
+                                    tpFailed = true
+                                    tpFailMsg = tostring(result) .. " " .. tostring(err)
+                                end
+                            end)
+                        end)
+                        local okTp, errTp = pcall(function()
+                            TeleportService:TeleportToPlaceInstance(game.PlaceId, target, LP)
+                        end)
+                        if okTp then
+                            dbgLog("staff-hop -> " .. target .. " attempt=" .. tostring(attempt)
+                                .. " staff=" .. staffName .. " autoFarm=" .. tostring(autoFarm))
+                            local deadline = nowClock() + 15
+                            while nowClock() < deadline do
+                                if not isAlive() then
+                                    pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                    return true
+                                end
+                                if tostring(game.JobId or "") ~= original then
+                                    pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                    return true
+                                end
+                                if tpFailed then break end
+                                if regActive and nowClock() - lastWritten >= REG_HEARTBEAT then
+                                    writeReg("", target, "staffhop")
+                                end
+                                task.wait(0.25)
+                            end
+                            pcall(function() if tpConn then tpConn:Disconnect() end end)
+                            exclude[target] = nowClock() + 300
+                            hopBlacklist[target] = nowClock() + 300
+                            if tpFailed then
+                                clearTeleportQueue()
+                                dbgLog("staff-hop init failed target=" .. target .. " " .. tostring(tpFailMsg))
+                            else
+                                dbgLog("staff-hop timeout target=" .. target .. " retry")
+                            end
+                            task.wait(0.3)
+                        else
+                            pcall(function() if tpConn then tpConn:Disconnect() end end)
+                            exclude[target] = nowClock() + 300
+                            hopBlacklist[target] = nowClock() + 300
+                            clearTeleportQueue()
+                            dbgLog("staff-hop error target=" .. target .. " err=" .. tostring(errTp))
+                            task.wait(0.3)
+                        end
+                    else
+                        clearTeleportQueue()
+                        dbgLog("staff-hop: queue_on_teleport unavailable")
+                        break
+                    end
+                else
+                    dbgLog("staff-hop: no free server")
+                    task.wait(0.5)
+                end
+            end
+            if isAlive() then
+                clearTeleportQueue()
+                if regActive and isActiveConfig() then
+                    writeReg(myJob, "", "active")
+                end
+            end
+            hopping = false
+            return false
         end
 
         onCleanup(function()
