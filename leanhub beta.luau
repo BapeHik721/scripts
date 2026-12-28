@@ -3306,6 +3306,34 @@ local Signal = require(rs.devv.client.Helpers.remotes.Signal)
 inv = require(rs.devv).load("v3item").inventory
 local state = require(rs.devv).load("state")
 
+do
+    -- Прямая экипировка предмета в обход ограничения хотбара:
+    -- inv.setEquipped() не экипирует предметы с ordered > numSlots
+    -- (например, Fists/Keycard в рюкзаке), а item:SetEquipped(true)
+    -- штатно запускает Holdable-контроллер и шлёт серверу equip.
+    function FS.equipItemDirect(guid, item)
+        if not guid or not inv or not inv.items then return nil end
+        item = item or inv.items[guid]
+        if not item then return nil end
+        if item.equipped then return item end
+        pcall(function() inv.unequipAll() end)
+        task.wait(0.12)
+        item = inv.items[guid]
+        if not item then return nil end
+        if not item.equipped and type(item.SetEquipped) == "function" then
+            pcall(function() item:SetEquipped(true) end)
+        end
+        local deadline = os.clock() + 0.8
+        while os.clock() < deadline and not stopped do
+            item = inv.items[guid]
+            if not item then return nil end
+            if item.equipped then return item end
+            task.wait(0.03)
+        end
+        return inv.items[guid] or item
+    end
+end
+
 local function money()
     local ok, m = pcall(function()
         return state.data.money
@@ -6701,12 +6729,24 @@ do
             task.wait(0.1)
         end
         pcall(function() inv.setEquipped(guid) end)
-        local deadline = os.clock() + 0.6
+        local deadline = os.clock() + 0.5
         while os.clock() < deadline and not stopped do
             local it = inv.items[guid]
             if not it then break end
             if it.equipped then return it end
             task.wait(0.03)
+        end
+        if FS.equipItemDirect then
+            local direct = FS.equipItemDirect(guid)
+            if direct and direct.equipped then
+                if FS.dbg then
+                    pcall(FS.dbg, "JEWELRY_GLASS", "direct fists equip",
+                        "guid=", tostring(guid),
+                        "slot=", tostring(inv.orderedByGUID and inv.orderedByGUID[guid]),
+                        "numSlots=", tostring(inv.numSlots))
+                end
+                return direct
+            end
         end
         return inv.items[guid] or item
     end
@@ -6723,8 +6763,8 @@ do
             flat = Vector3.new(0, 0, 1)
         end
         local targetPos = glass.Position
-        -- скрытный режим: бьём стекло ремоутом attackMeleeHit из-под карты под витриной,
-        -- не залезая внутрь стекла (сервер принимает удар с глубины 5)
+        -- скрытный режим: бьём стекло ремоутом attackMeleeHit под витриной,
+        -- но стоим выше (2 студа под стеклом), чтобы сервер принимал удар
         if FS.stealth and FS.stealth.isEnabled() then
             local caseGuid = caseModel:GetAttribute("guid")
             if not caseGuid then
@@ -6754,9 +6794,18 @@ do
                     FS.dbg("JEWELRY_GLASS", "FAIL no fists", "case=", tostring(caseModel.Name), "ctx=", FS.dbgContext())
                     return false
                 end
+                if not fists.equipped then
+                    FS.dbg("JEWELRY_GLASS", "FAIL fists not equipped", "case=", tostring(caseModel.Name),
+                        "slot=", tostring(inv.orderedByGUID and inv.orderedByGUID[fists.guid]),
+                        "numSlots=", tostring(inv.numSlots), "ctx=", FS.dbgContext())
+                    return false
+                end
                 if attempt == 0 then
-                    FS.stealth.hideAt(targetPos, 5)
+                    FS.stealth.hideAt(targetPos, 2)
                     task.wait(0.55)
+                else
+                    FS.stealth.hideAt(targetPos, 2)
+                    task.wait(0.15)
                 end
                 pcall(function()
                     Signal.FireServer("attackOfMeleeSwing", "meleepunch")
@@ -10497,13 +10546,17 @@ local function ensureFistsEquipped(force)
     pcall(function()
         inv.setEquipped(guid)
     end)
-    local deadline = os.clock() + 0.6
+    local deadline = os.clock() + 0.5
     while os.clock() < deadline and not stopped do
         local cur = inv.items[guid]
         if cur and cur.equipped then
             return cur
         end
         task.wait(0.03)
+    end
+    if FS.equipItemDirect then
+        local direct = FS.equipItemDirect(guid)
+        if direct and direct.equipped then return direct end
     end
     return inv.items[guid] or item
 end
