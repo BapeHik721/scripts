@@ -5872,6 +5872,48 @@ do
             doorBusy = false
             return false
         end
+        if not kitem.equipped then
+            -- keycard лежит в рюкзаке вне хотбара (ordered > numSlots):
+            -- inv.setEquipped() такие предметы не экипирует — жмём SetEquipped(true) напрямую
+            if FS.dbg then
+                pcall(FS.dbg, "KEYCARD", "hotbar bypass direct equip", "target=", tostring(target),
+                    "guid=", tostring(kg),
+                    "slot=", tostring(inv.orderedByGUID and inv.orderedByGUID[kg]),
+                    "numSlots=", tostring(inv.numSlots), "ctx=", FS.dbgContext())
+            end
+            pcall(function() inv.unequipAll() end)
+            task.wait(0.15)
+            kitem = inv.items[kg]
+            if kitem and not kitem.equipped and type(kitem.SetEquipped) == "function" then
+                pcall(function() kitem:SetEquipped(true) end)
+            end
+            local directDeadline = os.clock() + 0.8
+            while os.clock() < directDeadline and not stopped do
+                kitem = inv.items[kg]
+                if not kitem then break end
+                if kitem.equipped then break end
+                task.wait(0.04)
+            end
+            task.wait(0.15)
+        end
+        kitem = inv.items[kg]
+        if not kitem then
+            doorBusy = false
+            return false
+        end
+        if not kitem.equipped then
+            FS.doorCd[door] = os.clock() + 10
+            doorBusy = false
+            print("[LeanHub] не удалось экипировать keycard: " .. tostring(target)
+                .. " (слот " .. tostring(inv.orderedByGUID and inv.orderedByGUID[kg]) .. ")")
+            if FS.dbg then
+                pcall(FS.dbg, "KEYCARD", "equip FAILED", "target=", tostring(target),
+                    "guid=", tostring(kg),
+                    "slot=", tostring(inv.orderedByGUID and inv.orderedByGUID[kg]),
+                    "numSlots=", tostring(inv.numSlots), "ctx=", FS.dbgContext())
+            end
+            return false
+        end
 
         -- просто тап/свайп картой по двери; E/Interact не нажимаем
         local ok, res = pcall(function()
@@ -5880,6 +5922,11 @@ do
         if not (ok and res) then
             FS.doorCd[door] = os.clock() + 10
             doorBusy = false
+            if FS.dbg then
+                pcall(FS.dbg, "KEYCARD", "swipe rejected", "target=", tostring(target),
+                    "ok=", tostring(ok), "res=", tostring(res),
+                    "equipped=", tostring(kitem and kitem.equipped), "ctx=", FS.dbgContext())
+            end
             return false
         end
 
@@ -5892,6 +5939,10 @@ do
         if door.Parent ~= nil and door:GetAttribute("locked") == true then
             FS.doorCd[door] = os.clock() + 10
             doorBusy = false
+            if FS.dbg then
+                pcall(FS.dbg, "KEYCARD", "swipe accepted but door still locked", "target=", tostring(target),
+                    "ctx=", FS.dbgContext())
+            end
             return false
         end
         FS.doorCd[door] = os.clock() + 2
