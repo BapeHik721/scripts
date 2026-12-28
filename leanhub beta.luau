@@ -2961,12 +2961,65 @@ local firePrompt -- форвард: определена ниже, grabEntry в�
 local inv -- форвард: определяется ниже (модуль инвентаря)
 local discardTempPickup -- форвард: удаление временно подобранного гема/кольца
 
+do
+    -- Предмет за закрытой keycard-дверью (militaryArmory/policeArmory) или в
+    -- невзорванном банке: не таймаутим и не блэклистим — ждём, пока скрипт
+    -- откроет дверь/взорвёт хранилище (openKeycardDoorsStep / bankStep).
+    function FS.favLockedAreaReason(model)
+        if not model or not model.Parent then return nil end
+        local br = workspace:FindFirstChild("BankRobbery")
+        if br and br:FindFirstChild("VaultDoor") and model:IsDescendantOf(br) then
+            return "bank"
+        end
+        local okPos, pos = pcall(function()
+            return model:GetPivot().Position
+        end)
+        if not okPos or not pos then return nil end
+        local CS = game:GetService("CollectionService")
+        local okDoors, doors = pcall(function()
+            return CS:GetTagged("Door")
+        end)
+        if not okDoors or type(doors) ~= "table" then return nil end
+        for _, door in ipairs(doors) do
+            local kc = door:GetAttribute("keycardName")
+            if (kc == "militaryArmory" or kc == "policeArmory")
+                and door:GetAttribute("isOpen") ~= true then
+                local part = door.PrimaryPart or door:FindFirstChild("Base")
+                    or door:FindFirstChildWhichIsA("BasePart", true)
+                local dp = (part and part.Position) or pivotPos(door)
+                if dp then
+                    local radius = (kc == "militaryArmory") and 80 or 70
+                    if (pos - dp).Magnitude <= radius then
+                        return kc
+                    end
+                end
+            end
+        end
+        return nil
+    end
+end
+
 local function grabEntry(entry, force)
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not (hum and hrp and hum.Health > 0) then return false end
     if entry.model.Parent == nil then return true end
+
+    local lockedArea = FS.favLockedAreaReason and FS.favLockedAreaReason(entry.model) or nil
+    if lockedArea then
+        skipUntil[entry.model] = math.max(skipUntil[entry.model] or 0, os.clock() + 2)
+        if FS.dbg then
+            FS.favWaitLog = FS.favWaitLog or setmetatable({}, { __mode = "k" })
+            if (FS.favWaitLog[entry.model] or 0) <= os.clock() then
+                FS.favWaitLog[entry.model] = os.clock() + 15
+                pcall(FS.dbg, "GRAB", "WAIT locked area", "item=", entry.name,
+                    "area=", lockedArea, "model=", tostring(entry.model.Name),
+                    "ctx=", FS.dbgContext())
+            end
+        end
+        return false
+    end
 
     local tempOnly = isChristmasTempOnly(entry.name, entry.model)
     local beforeGuids
@@ -3057,14 +3110,47 @@ local function grabEntry(entry, force)
 
     if entry.model.Parent == nil then return finishPickup() end
 
+    local lockedNow = FS.favLockedAreaReason and FS.favLockedAreaReason(entry.model) or nil
+    if lockedNow then
+        skipUntil[entry.model] = os.clock() + 2
+        if FS.dbg then
+            FS.favWaitLog = FS.favWaitLog or setmetatable({}, { __mode = "k" })
+            if (FS.favWaitLog[entry.model] or 0) <= os.clock() then
+                FS.favWaitLog[entry.model] = os.clock() + 15
+                pcall(FS.dbg, "GRAB", "timeout in locked area -> wait", "item=", entry.name,
+                    "area=", lockedNow, "model=", tostring(entry.model.Name),
+                    "ctx=", FS.dbgContext())
+            end
+        end
+        return false
+    end
+
     local fails = (FS.favFailCount[entry.model] or 0) + 1
     FS.favFailCount[entry.model] = fails
-    local backoff = math.min(120, 15 * (2 ^ math.min(fails - 1, 3)))
-    skipUntil[entry.model] = os.clock() + backoff
-    print(string.format("[LeanHub] не подобрался за 5 c — повторю через %d c: %s", backoff, entry.name))
+    local isTop = type(FS.isTopPingItem) == "function" and FS.isTopPingItem(entry.name) == true
+    if fails >= 3 and not isTop then
+        local key = norm(entry.name)
+        if not FS.exceptions[key] then
+            FS.exceptions[key] = true
+            print("[LeanHub] в чёрный список (3 неудачных попытки): " .. tostring(entry.name))
+            if FS.dbg then
+                pcall(FS.dbg, "GRAB", "BLACKLIST", "item=", entry.name,
+                    "model=", tostring(entry.model.Name), "fails=", fails,
+                    "ctx=", FS.dbgContext())
+            end
+            if type(scheduleConfigSave) == "function" then
+                pcall(scheduleConfigSave, 0.35)
+            end
+        end
+        skipUntil[entry.model] = os.clock() + 600
+        return false
+    end
+    skipUntil[entry.model] = os.clock() + 600
+    print(string.format("[LeanHub] не подобрался за 5 c — повторю через 10 мин: %s", entry.name))
     FS.dbg("GRAB", "FAIL timeout", "item=", entry.name, "model=", tostring(entry.model.Name),
         "dist=", string.format("%.1f", dist), "maxDist=", tostring(maxDist),
-        "promptEn=", tostring(prompt.Enabled), "fails=", fails, "retryIn=", backoff,
+        "promptEn=", tostring(prompt.Enabled), "fails=", fails,
+        "topPing=", tostring(isTop), "retryIn=", 600,
         "ctx=", FS.dbgContext())
     return false
 end
@@ -3329,7 +3415,7 @@ do
             task.wait(0.35)
         end
         if stopped or dead() then
-            if FS.stealth and FS.stealth.isEnabled() then
+            if cfg.farm and FS.stealth and FS.stealth.isEnabled() then
                 FS.stealth.safeZone()
             else
                 pcall(function()
@@ -3347,8 +3433,9 @@ do
         end)
         task.wait(0.2)
 
-        -- возвращаемся в сейф-зону (или обратно туда, откуда телепортировались)
-        if FS.stealth and FS.stealth.isEnabled() then
+        -- возвращаемся в сейф-зону только при включённом AutoFarm; без него
+        -- возвращаемся на исходную позицию (потом task перейдёт к Gem Cabinet/магазину)
+        if cfg.farm and FS.stealth and FS.stealth.isEnabled() then
             FS.stealth.safeZone()
         else
             pcall(function()
@@ -3390,7 +3477,12 @@ do
                 pcall(function()
                     done = FS.autoRentHouseStep()
                 end)
-                if done then break end
+                if done then
+                    if not cfg.farm and type(FS.goToGemCabinetOrShop) == "function" then
+                        pcall(FS.goToGemCabinetOrShop)
+                    end
+                    break
+                end
             end
             task.wait(1.5)
         end
@@ -3454,11 +3546,13 @@ function Buyer.ensure(itemName, want)
         "owned=", tostring(countOwned(itemName)), "ctx=", FS.dbgContext(), FS.dbgInvSummary())
 
     local ok, res = pcall(function()
-        local bought = 0
-        local fails = 0
-        if countOwned(itemName) >= want then
+        local ownedBefore = countOwned(itemName)
+        if ownedBefore >= want then
             return true, "have"
         end
+        local bought = ownedBefore
+        local need = want - ownedBefore
+        local fails = 0
 
         local r0 = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         if not r0 then return false, "no char" end
@@ -3563,7 +3657,7 @@ function Buyer.ensure(itemName, want)
             end
         end
 
-        return bought > 0, string.format("bought %d/%d", bought, want)
+        return bought > ownedBefore, string.format("bought %d/%d", math.max(0, bought - ownedBefore), need)
     end)
 
     Buyer.busy = false
@@ -3970,9 +4064,28 @@ local function bankStep()
         if prompt and prompt.Enabled then
             local pos = pivotPos(main) or pivotPos(cash)
             if pos and alive() then
+                local stealthFallback = false
                 if FS.stealth and FS.stealth.isEnabled() then
-                    FS.stealth.hideAt(pos, 6)
+                    -- 7 студов под деньгами: сервер принимает кассу только с этой позиции;
+                    -- если пин не сработал — сразу видимый заход, из сейв-зоны не лутаем
+                    local pinCF = FS.stealth.hideAt(pos, 7)
                     task.wait(0.55)
+                    local cNow = LP.Character
+                    local hNow = cNow and cNow:FindFirstChild("HumanoidRootPart")
+                    local pinned = FS.stealth.isPinned == nil or FS.stealth.isPinned() == true
+                    local hiddenOk = pinCF ~= nil and hNow ~= nil and pinned
+                    if hiddenOk then
+                        local dxz = Vector3.new(hNow.Position.X - pos.X, 0, hNow.Position.Z - pos.Z).Magnitude
+                        local dy = math.abs(hNow.Position.Y - (pos.Y - 7))
+                        hiddenOk = dxz <= 5 and dy <= 5
+                    end
+                    if not hiddenOk then
+                        stealthFallback = true
+                        if FS.stealth.unpin then pcall(FS.stealth.unpin) end
+                        TP.go(pos, { offset = 5 })
+                        task.wait(0.3)
+                        FS.dbg("BANK_CASH", "hideAt(7) failed -> visible", "ctx=", FS.dbgContext())
+                    end
                 else
                     TP.go(pos, { offset = 5 })
                     task.wait(0.25) -- дать персонажу осесть: сервер иначе отклоняет нажатие
@@ -3980,7 +4093,6 @@ local function bankStep()
                 local lastBc = tonumber(LP:GetAttribute("bankCash")) or -1
                 local startBc = lastBc
                 local noProgress = 0
-                local stealthFallback = false
                 local deadline = os.clock() + 25
                 FS.dbg("BANK_CASH", "start", "bankCash=", tostring(lastBc),
                     "money=", FS.dbgMoney(),
@@ -4021,6 +4133,7 @@ local function bankStep()
                         print("[LeanHub] банк: под картой сервер не отдаёт кассу — встаю у кассы")
                         FS.dbg("BANK_CASH", "auto-fix: stealth rejected, visible fallback",
                             "bankCash=", tostring(lastBc), "ctx=", FS.dbgContext())
+                        if FS.stealth and FS.stealth.unpin then pcall(FS.stealth.unpin) end
                         TP.go(pos, { offset = 5 })
                         task.wait(0.3)
                         noProgress = 0
@@ -4783,6 +4896,10 @@ do
         "Suitcase Nuke", "Umbrella", "White Saber",
     }) do
         SPECIAL_ITEMS[norm(nm)] = true
+    end
+
+    FS.isTopPingItem = function(itemName)
+        return SPECIAL_ITEMS[norm(itemName)] == true
     end
 
     local function findInventoryItemByName(name)
@@ -6087,6 +6204,47 @@ do
         if (FS.gemStoreNext or 0) > os.clock() then return false end
         if #findInventoryFavoriteGems() == 0 then return false end
         return findAvailableGemSlot() ~= nil
+    end
+
+    -- При инжекте с выключенным AutoFarm: телепорт к своему Gem Cabinet,
+    -- если его нет — к витрине Gem Cabinet в FurnitureOnSale (как в Teleports).
+    FS.goToGemCabinetOrShop = function()
+        local cabinets = getHouseGemCabinets()
+        if type(cabinets) == "table" and #cabinets > 0 then
+            local cab = cabinets[1]
+            local pos = pivotPos(cab)
+            if not pos then
+                local part = cab.PrimaryPart or cab:FindFirstChild("Hitbox")
+                    or cab:FindFirstChildWhichIsA("BasePart", true)
+                pos = part and part.Position or nil
+            end
+            if pos and TP.go(pos, { offset = 4, face = pos }) then
+                print("[LeanHub] автофарм выключен: телепорт к своему Gem Cabinet")
+                if FS.dbg then
+                    pcall(FS.dbg, "GEM_STORE", "inject goto own cabinet",
+                        "cabinet=", tostring(cab.Name),
+                        "pos=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
+                        "ctx=", FS.dbgContext())
+                end
+                return true
+            end
+        end
+        local fos = workspace:FindFirstChild("FurnitureOnSale")
+        local model = fos and (fos:FindFirstChild("GemCabinet") or fos:FindFirstChild("LuxuryGemCabinet"))
+        if model then
+            local pos = pivotPos(model)
+            if pos and TP.go(pos, { offset = 4, face = pos }) then
+                print("[LeanHub] автофарм выключен: телепорт к витрине Gem Cabinet (FurnitureOnSale)")
+                if FS.dbg then
+                    pcall(FS.dbg, "GEM_STORE", "inject goto shop cabinet",
+                        "model=", tostring(model.Name),
+                        "pos=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
+                        "ctx=", FS.dbgContext())
+                end
+                return true
+            end
+        end
+        return false
     end
 end
 
