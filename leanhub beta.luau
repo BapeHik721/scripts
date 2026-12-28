@@ -220,6 +220,8 @@ local EN = {
     ["Уходим лечиться при HP ниже порога"] = "Go heal when HP is below threshold",
     ["Сбросить исключения"] = "Reset exceptions",
     ["Имена из «can't pick up any more» и недостижимые экземпляры"] = "Names from \"can't pick up any more\" and unreachable instances",
+    ["Разные серверы (реестр)"] = "Separate servers (registry)",
+    ["Клиенты LeanHub записывают свой сервер в общий реестр workspace и автоматически уходят на свободный сервер, если оказались на одном сервере с другим клиентом"] = "LeanHub clients record their server in the shared workspace registry and automatically hop to a free server if they land on the same server as another client",
 
     -- Телепорты
     ["Один клик — и ты у банка, ювелирки или дома (через центральный телепорт)."] = "One click and you are at the bank, jewelry store or home (via the central teleport).",
@@ -1127,6 +1129,7 @@ local cfg = {
     interval = 1,       -- как часто искать избранное, сек
 
     farm = false,       -- ГЛАВНЫЙ выключатель автофарма
+    separateServers = true, -- разводить клиенты LeanHub по разным серверам через общий реестр workspace
     farmBank = true,    -- цикл 1: банк
     farmJewelry = true, -- цикл: ювелирка (rubbles TNT + любимые гемы из витрин)
     farmSafe = true,    -- цикл 2: сейфы и сундуки
@@ -8253,6 +8256,16 @@ Tabs.AutoFarm:AddToggle("FarmMaster", {
     end,
 })
 
+Tabs.AutoFarm:AddToggle("SeparateServers", {
+    Title = "Разные серверы (реестр)",
+    Description = "Клиенты LeanHub записывают свой сервер в общий реестр workspace и автоматически уходят на свободный сервер, если оказались на одном сервере с другим клиентом",
+    Default = cfg.separateServers ~= false,
+    Callback = function(state)
+        cfg.separateServers = state ~= false
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.AutoFarm:AddToggle("IndependentFavorites", {
     Title = "Независимый цикл избранных",
     Description = "Постоянный избранный подбирается сразу, прерывая текущий цикл (временное квестовое — нет)",
@@ -11745,6 +11758,7 @@ Tabs.Settings:AddButton({
         cfg.lowResource = false
         cfg.stealthFarm = true
         cfg.farm = false
+        cfg.separateServers = true
         if FS.lowResource then
             FS.lowResource.apply(false)
         end
@@ -11796,6 +11810,7 @@ Tabs.Settings:AddButton({
         syncReset("SortDistance", true)
         syncReset("PickupFilter", "")
         syncReset("FarmMaster", false)
+        syncReset("SeparateServers", true)
         syncReset("AutoFav", false)
         syncReset("AutoFavTeleport", true)
         syncReset("IndependentFavorites", true)
@@ -11905,6 +11920,7 @@ Tabs.Settings:AddButton({
         syncLoad("FarmCash", cfg.farmCash)
         syncLoad("FarmTreasureMap", cfg.farmTreasureMap)
         syncLoad("AutoUseBoxes", cfg.autoUseBoxes)
+        syncLoad("SeparateServers", cfg.separateServers ~= false)
         syncLoad("HopBank", cfg.farmBank)
         syncLoad("HopSafe", cfg.farmSafe)
         syncLoad("HopMoney", cfg.farmCash)
@@ -12000,6 +12016,7 @@ do
     syncOpt("FarmCash", src.farmCash)
     syncOpt("FarmTreasureMap", src.farmTreasureMap)
     syncOpt("AutoUseBoxes", src.autoUseBoxes)
+    syncOpt("SeparateServers", src.separateServers ~= false)
     syncOpt("HopBank", src.farmBank)
     syncOpt("HopSafe", src.farmSafe)
     syncOpt("HopMoney", src.farmCash)
@@ -12124,6 +12141,457 @@ do
             pcall(FS.dbg, "FLAG", "autofarm start", "arg=", tostring(arg1))
         end
     end
+end
+
+---------------------------------------------------------------------------
+-- Реестр серверов (workspace): клиенты LeanHub с включённым AutoFarm
+-- пишут свой jobId в ohio_bot_<UserId>.json и расходятся по разным серверам.
+-- Если на сервере несколько наших клиентов, остаётся тот, кто раньше зашёл
+-- (при равном времени — меньший UserId), остальные уходят на свободный сервер.
+-- Перед телепортом целевой jobId резервируется в targetJobId.
+---------------------------------------------------------------------------
+do
+    task.spawn(function()
+        local REG_PREFIX = "ohio_bot_"
+        local REG_SUFFIX = ".json"
+        local REG_HEARTBEAT = 4
+        local REG_TTL = 30
+        local REG_TICK = 1.5
+        local PlayersSvc = Players
+        local myId = tonumber(LP.UserId) or 0
+        local myName = tostring(LP.Name or "")
+        local myPlace = game.PlaceId
+        local regFile = REG_PREFIX .. tostring(myId) .. REG_SUFFIX
+        local HttpService = game:GetService("HttpService")
+        local TeleportService = game:GetService("TeleportService")
+        local nowClock = os.clock
+        local nowTime = os.time
+        local myJobSince = nowTime()
+        local lastWritten = 0
+        local hopCooldownUntil = 0
+        local loggedStayJob = nil
+        local hopping = false
+
+        local function dbgLog(msg, ...)
+            print("[LeanHub] [REG] " .. tostring(msg))
+            if FS.dbg then
+                pcall(FS.dbg, "REG", msg, ...)
+            end
+        end
+
+        -- при перезапуске скрипта на том же сервере сохраняем время входа на сервер
+        pcall(function()
+            if not isfile(regFile) then return end
+            local d = HttpService:JSONDecode(readfile(regFile))
+            if type(d) ~= "table" or tonumber(d.userId) ~= myId then return end
+            if tonumber(d.placeId) ~= myPlace then return end
+            local age = nowTime() - (tonumber(d.updatedAt) or 0)
+            if age < 0 or age > REG_TTL then return end
+            if tostring(d.jobId or "") ~= tostring(game.JobId or "") then return end
+            local since = tonumber(d.jobSince)
+            if since then myJobSince = since end
+        end)
+
+        local function isAlive()
+            return not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH
+        end
+
+        local function isActiveConfig()
+            return cfg.separateServers ~= false and cfg.farm == true
+                and not hopMode and not spyMode and not HEADLESS
+                and not Fluent.Unloaded
+        end
+
+        local function writeReg(jobIdVal, targetVal, stateVal)
+            local ok, enc = pcall(function()
+                return HttpService:JSONEncode({
+                    userId = myId,
+                    name = myName,
+                    placeId = myPlace,
+                    jobId = tostring(jobIdVal or ""),
+                    targetJobId = tostring(targetVal or ""),
+                    state = tostring(stateVal or "active"),
+                    jobSince = myJobSince,
+                    epoch = MY_EPOCH,
+                    active = true,
+                    updatedAt = nowTime(),
+                })
+            end)
+            if ok and type(enc) == "string" then
+                local okw = pcall(writefile, regFile, enc)
+                if okw then
+                    lastWritten = nowClock()
+                    return true
+                end
+            end
+            return false
+        end
+
+        local function clearReg(onlyEpoch)
+            pcall(function()
+                if not isfile(regFile) then return end
+                local ok, d = pcall(function()
+                    return HttpService:JSONDecode(readfile(regFile))
+                end)
+                if ok and type(d) == "table" then
+                    if tonumber(d.userId) ~= myId then return end
+                    if onlyEpoch and tonumber(d.epoch) ~= MY_EPOCH then return end
+                    delfile(regFile)
+                end
+            end)
+        end
+
+        local function readPeers()
+            local out = {}
+            local okList, files = pcall(listfiles, "")
+            if not okList or type(files) ~= "table" then return out end
+            local now = nowTime()
+            local seen = {}
+            for _, entry in ipairs(files) do
+                local path = tostring(entry)
+                local base = path:match("([^/\\]+)$") or path
+                if base ~= regFile and not seen[base]
+                    and base:sub(1, #REG_PREFIX) == REG_PREFIX
+                    and base:sub(-#REG_SUFFIX) == REG_SUFFIX then
+                    seen[base] = true
+                    local isAFile = false
+                    pcall(function() isAFile = isfile(base) end)
+                    if isAFile then
+                        local okr, txt = pcall(readfile, base)
+                        if okr and type(txt) == "string" and txt ~= "" then
+                            local okj, d = pcall(function()
+                                return HttpService:JSONDecode(txt)
+                            end)
+                            if okj and type(d) == "table" then
+                                local uid = tonumber(d.userId)
+                                    or tonumber(base:sub(#REG_PREFIX + 1, #base - #REG_SUFFIX))
+                                local upd = tonumber(d.updatedAt) or 0
+                                local age = now - upd
+                                local place = tonumber(d.placeId)
+                                if uid and uid ~= myId and age >= -5 and age <= REG_TTL
+                                    and (place == nil or place == myPlace)
+                                    and d.active ~= false then
+                                    d.userId = uid
+                                    d.updatedAt = upd
+                                    d.jobId = tostring(d.jobId or "")
+                                    d.targetJobId = tostring(d.targetJobId or "")
+                                    d.jobSince = tonumber(d.jobSince) or upd
+                                    out[#out + 1] = d
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            return out
+        end
+
+        local function playerHere(uid)
+            if not uid then return false end
+            local ok, plr = pcall(function()
+                return PlayersSvc:GetPlayerByUserId(uid)
+            end)
+            return ok and plr ~= nil
+        end
+
+        local function ranksBeforeMe(p)
+            local ps = tonumber(p.jobSince) or tonumber(p.updatedAt) or 0
+            if ps < myJobSince then return true end
+            if ps > myJobSince then return false end
+            return (tonumber(p.userId) or 0) < myId
+        end
+
+        local function sameJobPeers(peers, job)
+            local list = {}
+            if job == "" then return list end
+            for _, p in ipairs(peers) do
+                if p.jobId == job and playerHere(p.userId) then
+                    list[#list + 1] = p
+                end
+            end
+            return list
+        end
+
+        local function pickFreeServer(peers, exclude)
+            local taken = {}
+            local cur = tostring(game.JobId or "")
+            if cur ~= "" then taken[cur] = true end
+            for _, p in ipairs(peers) do
+                if p.jobId ~= "" then taken[p.jobId] = true end
+                if p.targetJobId ~= "" then taken[p.targetJobId] = true end
+            end
+            local clk = nowClock()
+            for id, until_ in pairs(exclude) do
+                if clk < until_ then taken[id] = true end
+            end
+            for id, until_ in pairs(hopBlacklist) do
+                if clk < until_ then taken[id] = true end
+            end
+            local ok, cands = pcall(fetchHopCandidates)
+            if not ok or type(cands) ~= "table" then return nil, 0 end
+            local free = {}
+            for _, id in ipairs(cands) do
+                if type(id) == "string" and id ~= "" and not taken[id] then
+                    free[#free + 1] = id
+                end
+            end
+            if #free == 0 then return nil, #cands end
+            return free[math.random(1, #free)], #cands
+        end
+
+        local function clearTeleportQueue()
+            pcall(function()
+                if type(clear_teleport_queue) == "function" then clear_teleport_queue() end
+            end)
+            pcall(function()
+                if type(clearqueueonteleport) == "function" then clearqueueonteleport() end
+            end)
+            pcall(function()
+                if type(clearteleportqueue) == "function" then clearteleportqueue() end
+            end)
+            pcall(function()
+                if type(cleartpqueue) == "function" then cleartpqueue() end
+            end)
+        end
+
+        local function queueReload()
+            local url = OHIO_LOADSTRING_URL .. "?t=" .. tostring(nowTime())
+            local text = "getgenv().LeanHubAutoFarm = true\nloadstring(game:HttpGet("
+                .. string.format("%q", url) .. "))()"
+            clearTeleportQueue()
+            return queueLoadstringOnTeleport(text)
+        end
+
+        local function keepAliveWait(seconds, jobIdVal, targetVal, stateVal)
+            local deadline = nowClock() + seconds
+            while nowClock() < deadline do
+                if not isAlive() then return false end
+                if not isActiveConfig() then return false end
+                if nowClock() - lastWritten >= REG_HEARTBEAT then
+                    writeReg(jobIdVal, targetVal, stateVal)
+                end
+                task.wait(0.25)
+            end
+            return true
+        end
+
+        local function hopAway(why, job)
+            hopping = true
+            local myJob = job
+            writeReg("", "", "leaving")
+            local whyName = why and tostring(why.name) or "?"
+            local whyId = why and tostring(why.userId) or "?"
+            dbgLog("collision job=" .. tostring(myJob) .. " staying=" .. whyName .. "(" .. whyId .. ") -> leaving")
+
+            local loadDeadline = nowClock() + 20
+            while not game:IsLoaded() and nowClock() < loadDeadline do
+                if not isAlive() then hopping = false; return end
+                if not isActiveConfig() then clearReg(false); hopping = false; return end
+                if nowClock() - lastWritten >= REG_HEARTBEAT then
+                    writeReg("", "", "leaving")
+                end
+                task.wait(0.25)
+            end
+
+            local exclude = {}
+            for attempt = 1, 6 do
+                if not isAlive() then hopping = false; return end
+                if not isActiveConfig() then clearReg(false); hopping = false; return end
+
+                -- если конкурент исчез (краш/вышел), остаёмся на своём сервере
+                local fresh = readPeers()
+                local conflict = false
+                for _, p in ipairs(sameJobPeers(fresh, myJob)) do
+                    if ranksBeforeMe(p) then conflict = true; break end
+                end
+                if not conflict then
+                    writeReg(myJob, "", "active")
+                    dbgLog("collision resolved -> stay job=" .. tostring(myJob))
+                    hopping = false
+                    return
+                end
+
+                local target, total = pickFreeServer(fresh, exclude)
+                if not target then
+                    writeReg("", "", "leaving")
+                    dbgLog("no free server candidates=" .. tostring(total) .. " retry")
+                    if not keepAliveWait(4, "", "", "leaving") then
+                        if isAlive() and not isActiveConfig() then clearReg(false) end
+                        hopping = false
+                        return
+                    end
+                else
+                    writeReg("", target, "claim")
+                    if not keepAliveWait(0.7 + math.random() * 0.5, "", target, "claim") then
+                        if isAlive() and not isActiveConfig() then clearReg(false) end
+                        hopping = false
+                        return
+                    end
+                    local after = readPeers()
+                    local lostReason = nil
+                    for _, p in ipairs(after) do
+                        if p.jobId == target then
+                            lostReason = "occupied by " .. tostring(p.name)
+                            break
+                        end
+                        if p.targetJobId == target and (tonumber(p.userId) or 0) < myId then
+                            lostReason = "claimed by " .. tostring(p.name)
+                            break
+                        end
+                    end
+                    if lostReason then
+                        exclude[target] = nowClock() + 300
+                        writeReg("", "", "leaving")
+                        dbgLog("reservation lost target=" .. target .. " (" .. lostReason .. ") retry")
+                        if not keepAliveWait(0.5, "", "", "leaving") then
+                            if isAlive() and not isActiveConfig() then clearReg(false) end
+                            hopping = false
+                            return
+                        end
+                    else
+                        local queued = queueReload()
+                        if not queued then
+                            clearTeleportQueue()
+                            writeReg(myJob, "", "active")
+                            hopCooldownUntil = nowClock() + 30
+                            dbgLog("queue_on_teleport unavailable -> stay job=" .. tostring(myJob))
+                            hopping = false
+                            return
+                        end
+                        writeReg("", target, "hop")
+                        local original = tostring(game.JobId or "")
+                        local tpFailed, tpFailMsg = false, nil
+                        local tpConn = nil
+                        pcall(function()
+                            tpConn = TeleportService.TeleportInitFailed:Connect(function(plr, result, err)
+                                if plr == LP then
+                                    tpFailed = true
+                                    tpFailMsg = tostring(result) .. " " .. tostring(err)
+                                end
+                            end)
+                        end)
+                        local okTp, errTp = pcall(function()
+                            TeleportService:TeleportToPlaceInstance(game.PlaceId, target, LP)
+                        end)
+                        if okTp then
+                            dbgLog("hop job=" .. tostring(original) .. " -> " .. target
+                                .. " attempt=" .. tostring(attempt))
+                            local deadline = nowClock() + 40
+                            while nowClock() < deadline do
+                                if not isAlive() then
+                                    pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                    hopping = false
+                                    return
+                                end
+                                if tostring(game.JobId or "") ~= original then
+                                    pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                    hopping = false
+                                    return
+                                end
+                                if tpFailed then break end
+                                if nowClock() - lastWritten >= REG_HEARTBEAT then
+                                    writeReg("", target, "hop")
+                                end
+                                task.wait(0.25)
+                            end
+                            pcall(function() if tpConn then tpConn:Disconnect() end end)
+                            exclude[target] = nowClock() + 300
+                            hopBlacklist[target] = nowClock() + 300
+                            if tpFailed then
+                                -- телепорт точно не начался: старый queue убираем
+                                clearTeleportQueue()
+                            end
+                            -- при таймауте queue не чистим: телепорт мог ещё идти,
+                            -- следующая попытка сама перезапишет очередь
+                            writeReg("", "", "leaving")
+                            if tpFailed then
+                                dbgLog("hop init failed target=" .. target .. " " .. tostring(tpFailMsg))
+                            else
+                                dbgLog("hop timeout target=" .. target .. " retry")
+                            end
+                            if not keepAliveWait(1.5, "", "", "leaving") then
+                                if isAlive() and not isActiveConfig() then clearReg(false) end
+                                hopping = false
+                                return
+                            end
+                        else
+                            pcall(function() if tpConn then tpConn:Disconnect() end end)
+                            exclude[target] = nowClock() + 300
+                            hopBlacklist[target] = nowClock() + 300
+                            clearTeleportQueue()
+                            writeReg("", "", "leaving")
+                            dbgLog("hop error target=" .. target .. " err=" .. tostring(errTp))
+                            if not keepAliveWait(1.5, "", "", "leaving") then
+                                if isAlive() and not isActiveConfig() then clearReg(false) end
+                                hopping = false
+                                return
+                            end
+                        end
+                    end
+                end
+            end
+
+            local cur = tostring(game.JobId or "")
+            clearTeleportQueue()
+            writeReg(cur, "", "active")
+            hopCooldownUntil = nowClock() + 15
+            hopping = false
+            dbgLog("hop failed after retries -> stay job=" .. cur)
+        end
+
+        onCleanup(function()
+            clearReg(true)
+        end)
+
+        local lastActive = nil
+        while isAlive() do
+            local active = isActiveConfig()
+            if active then
+                if lastActive ~= true then
+                    lastActive = true
+                    loggedStayJob = nil
+                end
+                if not hopping then
+                    local job = tostring(game.JobId or "")
+                    if job ~= "" then
+                        if nowClock() - lastWritten >= REG_HEARTBEAT then
+                            writeReg(job, "", "active")
+                        end
+                        local peers = readPeers()
+                        local conflicts = sameJobPeers(peers, job)
+                        local leave = false
+                        local why = nil
+                        for _, p in ipairs(conflicts) do
+                            if ranksBeforeMe(p) then
+                                leave = true
+                                if not why or (tonumber(p.userId) or 0) < (tonumber(why.userId) or 0) then
+                                    why = p
+                                end
+                            end
+                        end
+                        if leave then
+                            if nowClock() >= hopCooldownUntil then
+                                hopAway(why, job)
+                            end
+                        elseif #conflicts > 0 then
+                            if loggedStayJob ~= job then
+                                loggedStayJob = job
+                                dbgLog("stay job=" .. job .. " peers=" .. tostring(#conflicts))
+                            end
+                        end
+                    end
+                end
+            else
+                if lastActive ~= false then
+                    clearReg(false)
+                    lastActive = false
+                    loggedStayJob = nil
+                end
+            end
+            task.wait(REG_TICK)
+        end
+        clearReg(true)
+    end)
 end
 
 Fluent:Notify({
