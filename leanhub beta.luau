@@ -369,6 +369,8 @@ local EN = {
     ["ID роли — Legendary"] = "Role ID — Legendary",
     ["ID роли — Staff"] = "Role ID — Staff",
     ["ID роли — Kick/Ban"] = "Role ID — Kick/Ban",
+    ["ID роли — Ban/Kick (пинг бана)"] = "Role ID — Ban/Kick (ban ping)",
+    ["Введите ID роли Discord (число). Пинг добавляется к сообщению кика, если в тексте есть ban/banned. Пусто — без пинга"] = "Enter the Discord role ID (number). The ping is added to the kick message when its text contains ban/banned. Empty — no ping",
     ["Авто-аирдропы"] = "Auto airdrops",
     ["Ищет активные аирдропы и лутает их; все Airdrop Marker и Santa Signal бросает под ноги"] = "Finds active airdrops and loots them; throws every Airdrop Marker and Santa Signal at your feet",
     ["Авто-продажа дилеру"] = "Auto sell to dealer",
@@ -1158,6 +1160,7 @@ local cfg = {
     roleLegendary = "",
     roleStaff = "",
     roleKick = "",
+    roleBanKick = "",
     threadTopItems = "",
     threadFavGems = "",
     threadNonTrash = "",
@@ -1620,7 +1623,7 @@ local function pullTextInputsFromUI()
         "ThreadTopItems", "ThreadFavGems", "ThreadNonTrash", "ThreadBoxes",
         "ThreadTrash", "ThreadLegendary", "ThreadStaff", "ThreadPlayerSpy", "ThreadKick",
         "RoleTopItems", "RoleFavGems", "RoleNonTrash", "RoleBoxes",
-        "RoleTrash", "RoleLegendary", "RoleStaff", "RoleKick",
+        "RoleTrash", "RoleLegendary", "RoleStaff", "RoleKick", "RoleBanKick",
     }) do
         local idv = readInput(key)
         if idv ~= nil then
@@ -5078,11 +5081,25 @@ function FS.kickAlertContent(message, reason)
         "🚨 Account Has Been Kicked\n======================\n👤 Player: %s\n⌛ Time: <t:%d:R>\n🆔 JobID: %s\n📝 Kick Message: %s",
         tostring(LP.Name), os.time(), tostring(game.JobId), msg
     )
-    local roleKick = tostring(cfg.roleKick or ""):match("^%s*(.-)%s*$") or ""
-    if roleKick ~= "" then
-        content = content .. "\n||<@&" .. roleKick .. ">||"
+    local pings = {}
+    local function addPing(id)
+        local s = tostring(id or ""):match("^%s*(.-)%s*$") or ""
+        if s ~= "" then
+            pings[#pings + 1] = "<@&" .. s .. ">"
+        end
     end
-    return content
+    addPing(cfg.roleKick)
+    local lower = string.lower(msg)
+    local isBan = lower:find("ban", 1, true) ~= nil
+        or lower:find("бан", 1, true) ~= nil
+        or lower:find("блокиров", 1, true) ~= nil
+    if isBan then
+        addPing(cfg.roleBanKick)
+    end
+    if #pings > 0 then
+        content = content .. "\n||" .. table.concat(pings, " ") .. "||"
+    end
+    return content, isBan
 end
 
 function FS.sendKickAlert(message, reason)
@@ -5091,7 +5108,7 @@ function FS.sendKickAlert(message, reason)
     if FS.kickAlertSent and now - (FS.kickAlertAt or 0) < 10 then return false end
     FS.kickAlertSent = true
     FS.kickAlertAt = now
-    local content = FS.kickAlertContent(message, reason)
+    local content, isBan = FS.kickAlertContent(message, reason)
     local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
     local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
     local kickThread = tostring(cfg.threadKick or ""):match("^%s*(.-)%s*$") or ""
@@ -5129,7 +5146,7 @@ function FS.sendKickAlert(message, reason)
         end)
     end
     FS.dbg("KICK", "alert", "player=", tostring(LP.Name), "reason=", tostring(reason),
-        "message=", tostring(message), "thread=", kickThread)
+        "message=", tostring(message), "thread=", kickThread, "isBan=", tostring(isBan))
     return true
 end
 
@@ -11837,6 +11854,18 @@ Tabs.Webhooks:AddInput("RoleKick", {
     end,
 })
 
+Tabs.Webhooks:AddInput("RoleBanKick", {
+    Title = "ID роли — Ban/Kick (пинг бана)",
+    Description = "Введите ID роли Discord (число). Пинг добавляется к сообщению кика, если в тексте есть ban/banned. Пусто — без пинга",
+    Placeholder = "например: 123456789012345678",
+    Default = cfg.roleBanKick,
+    Finished = true,
+    Callback = function(value)
+        cfg.roleBanKick = tostring(value or ""):match("^%s*(.-)%s*$") or ""
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.Settings:AddButton({
     Title = "Сбросить конфиг",
     Description = "Все настройки и избранное — к значениям по умолчанию",
@@ -11895,6 +11924,7 @@ Tabs.Settings:AddButton({
         cfg.roleLegendary = ""
         cfg.roleStaff = ""
         cfg.roleKick = ""
+        cfg.roleBanKick = ""
         cfg.threadTopItems = ""
         cfg.threadFavGems = ""
         cfg.threadNonTrash = ""
@@ -11992,6 +12022,7 @@ Tabs.Settings:AddButton({
         syncReset("RoleLegendary", "")
         syncReset("RoleStaff", "")
         syncReset("RoleKick", "")
+        syncReset("RoleBanKick", "")
         syncReset("ThreadWebhookUrl", "")
         syncReset("CoreEnabled", true)
         syncReset("Language", "English")
@@ -12099,6 +12130,7 @@ Tabs.Settings:AddButton({
         syncLoad("RoleLegendary", cfg.roleLegendary)
         syncLoad("RoleStaff", cfg.roleStaff)
         syncLoad("RoleKick", cfg.roleKick)
+        syncLoad("RoleBanKick", cfg.roleBanKick)
         syncLoad("ThreadWebhookUrl", cfg.threadWebhookUrl)
         syncLoad("CoreEnabled", cfg.coreEnabled)
         syncLoad("WebhookEnabled", cfg.webhook)
@@ -12197,6 +12229,7 @@ do
     syncOpt("RoleLegendary", src.roleLegendary)
     syncOpt("RoleStaff", src.roleStaff)
     syncOpt("RoleKick", src.roleKick)
+    syncOpt("RoleBanKick", src.roleBanKick)
     syncOpt("ThreadWebhookUrl", src.threadWebhookUrl)
     syncOpt("WebhookEnabled", src.webhook)
     do
