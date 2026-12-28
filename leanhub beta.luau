@@ -6147,12 +6147,27 @@ do
             task.wait(0.04)
         end
         local curIt = inv.items[guid]
+        if curIt and not curIt.equipped and FS.equipItemDirect then
+            -- гем/кольцо вне хотбара: inv.setEquipped() такие не экипирует
+            local direct = FS.equipItemDirect(guid)
+            if direct then curIt = direct end
+            if curIt and curIt.equipped then task.wait(0.15) end
+        end
+        curIt = inv.items[guid]
         if not curIt then return false, "gone" end
         if not curIt.equipped then
             task.wait(0.2)
             curIt = inv.items[guid]
             if not curIt then return false, "gone" end
-            if not curIt.equipped then return false, "not_equipped" end
+            if not curIt.equipped then
+                if FS.dbg then
+                    pcall(FS.dbg, "GEM_STORE", "deposit equip failed", "item=", tostring(entry.name),
+                        "guid=", tostring(guid),
+                        "slot=", tostring(inv.orderedByGUID and inv.orderedByGUID[guid]),
+                        "numSlots=", tostring(inv.numSlots), "ctx=", FS.dbgContext())
+                end
+                return false, "not_equipped"
+            end
         end
 
         local cabGuid = slot.cabinetGuid
@@ -6288,6 +6303,10 @@ do
                     FS.gemStoreNext = os.clock() + GEM_STORE_RETRY
                     print("[LeanHub] гемы: не удалось положить " .. entry.name
                         .. " (" .. tostring(why) .. ") — повтор через 15 c")
+                    if FS.dbg then
+                        pcall(FS.dbg, "GEM_STORE", "deposit FAILED", "item=", entry.name,
+                            "reason=", tostring(why), "ctx=", FS.dbgContext())
+                    end
                     break
                 end
             end
@@ -6513,12 +6532,31 @@ local function treasureMapStep()
             if it.equipped then break end
             task.wait(0.03)
         end
+        it = inv.items[guid]
+        if it and not it.equipped and FS.equipItemDirect then
+            -- карта вне хотбара: inv.setEquipped() такие не экипирует
+            local slot = inv.orderedByGUID and inv.orderedByGUID[guid]
+            local direct = FS.equipItemDirect(guid)
+            if direct then it = direct end
+            if it and it.equipped then
+                task.wait(0.15)
+                if FS.dbg then
+                    pcall(FS.dbg, "TREASURE", "direct equip", "guid=", tostring(guid),
+                        "slot=", tostring(slot), "numSlots=", tostring(inv.numSlots))
+                end
+            end
+        end
     end
     it = inv.items[guid]
     if not it then return end
     if not it.equipped then
         FS.treasureCooldown[guid] = os.clock() + 5
         print("[LeanHub] treasure map: не удалось взять карту в руку")
+        if FS.dbg then
+            pcall(FS.dbg, "TREASURE", "equip FAILED", "guid=", tostring(guid),
+                "slot=", tostring(inv.orderedByGUID and inv.orderedByGUID[guid]),
+                "numSlots=", tostring(inv.numSlots), "ctx=", FS.dbgContext())
+        end
         return
     end
 
