@@ -1177,7 +1177,6 @@ local cfg = {
     spyInterval = 10,   -- ПлеерСпайп: интервал между серверхопами (сек)
     spyWebhook = true,  -- ПлеерСпайп: уведомлять на вебхук
     christmasMode = false, -- Рождественский режим: авто-выполнение квестов Christmas Event
-    autoBlowShip = true,   -- автовзрыв пиратского корабля: 25 TNT (после избранного)
     autoAirdrop = false,   -- авто-аирдропы: лутать активные аирдропы + бросать Airdrop Marker/Santa Signal под ноги
     autoSellDealer = false, -- авто-продажа дилеру (Black Market) предметов с sellPrice, кроме постоянного избранного
     autoCases = false,     -- авто-покупка и открытие выбранных кейсов за $
@@ -1224,8 +1223,6 @@ FS.jitter = function(base, spread)
     if cfg.stealthMode == false then return base end
     return base + math.random() * (spread or (base * 0.35))
 end
-FS.stats.shipTnt = FS.stats.shipTnt or 0
-FS.shipAuto = FS.shipAuto or { ship = nil, thrown = 0, done = nil, cooldown = 0 }
 FS.jewelrySkip = FS.jewelrySkip or setmetatable({}, { __mode = "k" })
 FS.jewelryBlown = FS.jewelryBlown or setmetatable({}, { __mode = "k" })
 FS.jewelryRubble = FS.jewelryRubble or { last = nil, tries = 0 }
@@ -1737,8 +1734,7 @@ local function loadOhioConfig()
         FS.dbg("CONFIG", "loaded", "lang=", tostring(cfg.lang), "stealthFarm=", tostring(cfg.stealthFarm),
             "christmasMode=", tostring(cfg.christmasMode), "farmBank=", tostring(cfg.farmBank),
             "farmJewelry=", tostring(cfg.farmJewelry), "farmSafe=", tostring(cfg.farmSafe),
-            "farmCash=", tostring(cfg.farmCash), "autoFav=", tostring(cfg.autoFav),
-            "autoBlowShip=", tostring(cfg.autoBlowShip))
+            "farmCash=", tostring(cfg.farmCash), "autoFav=", tostring(cfg.autoFav))
     end
 end
 
@@ -7083,172 +7079,8 @@ end
 end
 
 ---------------------------------------------------------------------------
--- Планировщик: приоритеты здоровье -> банк -> ювелирка -> сейфы -> деньги -> печеньки -> treasure map -> избранное -> взрыв корабля -> квесты
+-- Планировщик: приоритеты здоровье -> банк -> ювелирка -> сейфы -> деньги -> печеньки -> treasure map -> избранное -> квесты
 ---------------------------------------------------------------------------
-
----------------------------------------------------------------------------
--- Автовзрыв корабля (PirateShip): 25 TNT, приоритет после избранного.
--- Если корабля нет в workspace.Game.Other — цикл пропускается.
----------------------------------------------------------------------------
-
-do
-    local SHIP_TNT_GOAL = 25
-    local SHIP_THROW_OFFSET = 32 -- TNT радиус 25: стоим снаружи, чтобы не задеть себя
-
-    local function currentPirateShip()
-        local gf = workspace:FindFirstChild("Game")
-        local other = gf and gf:FindFirstChild("Other")
-        local ship = other and other:FindFirstChild("PirateShip")
-        if ship and ship:IsA("Model") and ship.Parent then
-            return ship
-        end
-        return nil
-    end
-
-    local function shipCleanupEmptyTnt()
-        local toRemove = {}
-        for g, it in pairs(inv.items) do
-            if it.name == "TNT" and it.ammoManager and (tonumber(it.ammoManager.ammo) or 0) <= 0 then
-                table.insert(toRemove, g)
-            end
-        end
-        for _, g in ipairs(toRemove) do
-            pcall(function() Signal.FireServer("removeItem", g) end)
-            pcall(function() inv.remove(g) end)
-        end
-    end
-
-    FS.shipAutoAvailable = function()
-        local st = FS.shipAuto
-        if not cfg.autoBlowShip then return false end
-        if os.clock() < (st.cooldown or 0) then return false end
-        local ship = currentPirateShip()
-        if not ship then
-            -- корабль не найден — цикл пропускается, прогресс сбрасываем
-            st.ship = nil
-            st.thrown = 0
-            st.done = nil
-            return false
-        end
-        if st.ship ~= ship then
-            st.ship = ship
-            st.thrown = 0
-            st.done = nil
-        end
-        if st.done == ship then return false end
-        if (st.thrown or 0) >= SHIP_TNT_GOAL then
-            st.done = ship
-            return false
-        end
-        return true
-    end
-
-    FS.shipAutoStep = function()
-        local st = FS.shipAuto
-        local ship = currentPirateShip()
-        if not ship then return end
-        if st.ship ~= ship then
-            st.ship = ship
-            st.thrown = 0
-            st.done = nil
-        end
-        if st.done == ship then return end
-
-        if (st.thrown or 0) == 0 then
-            print(string.format("[LeanHub] корабль: начинаю взрыв — нужно %d TNT", SHIP_TNT_GOAL))
-            FS.dbg("SHIP", "start bombing", "goal=", SHIP_TNT_GOAL, "ctx=", FS.dbgContext(), FS.dbgInvSummary())
-        end
-
-        local fails = 0
-        while not stopped and alive() and not healthLow() do
-            if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then return end
-            if not cfg.autoBlowShip then break end
-            if (st.thrown or 0) >= SHIP_TNT_GOAL then break end
-
-            local shipNow = currentPirateShip()
-            if shipNow ~= ship or not ship.Parent then
-                print("[LeanHub] корабль: исчез/разрушен — цикл завершён")
-                break
-            end
-
-            local tnt = getTntItem()
-            if not tnt then
-                shipCleanupEmptyTnt()
-                local moneyBefore = money()
-                print(string.format("[LeanHub] корабль: закупаю TNT (осталось %d до цели, money=%s)",
-                    SHIP_TNT_GOAL - (st.thrown or 0), tostring(moneyBefore)))
-                local okBuy, resBuy = Buyer.ensure("TNT", 5)
-                if not okBuy then
-                    print("[LeanHub] корабль: не удалось купить TNT — " .. tostring(resBuy))
-                    st.cooldown = os.clock() + 20
-                    break
-                end
-                tnt = getTntItem()
-                if not tnt then
-                    task.wait(0.2)
-                    tnt = getTntItem()
-                end
-                if not tnt then
-                    print("[LeanHub] корабль: TNT не появился в инвентаре — пауза")
-                    st.cooldown = os.clock() + 5
-                    break
-                end
-                -- после покупки корабль мог уплыть/исчезнуть
-                if currentPirateShip() ~= ship then
-                    print("[LeanHub] корабль: исчез во время закупки TNT — цикл завершён")
-                    break
-                end
-            end
-
-            local base = ship:FindFirstChild("Base") or ship.PrimaryPart
-            local target = base and base.Position or pivotPos(ship)
-            if not target then break end
-
-            -- TNT из-под карты под кораблём взрывается о грунт/воду, не долетает до корабля
-            -- и задевает самого игрока — поэтому для корабля всегда используем проверенную
-            -- позицию сбоку (offset 32, вне радиуса взрыва 25), это авто-фикс невидимого броска.
-            if not FS.shipStealthNoteLogged then
-                FS.shipStealthNoteLogged = true
-                FS.dbg("SHIP", "using visible side throw position (under-map TNT ineffective)", "ctx=", FS.dbgContext())
-            end
-            TP.go(target, { offset = SHIP_THROW_OFFSET, face = target })
-            task.wait(0.1)
-            -- цель могла сдвинуться, пока летели/покупали
-            base = ship:FindFirstChild("Base") or ship.PrimaryPart
-            target = base and base.Position or target
-            local aim = target + Vector3.new(0, 3, 0)
-            local okThrow = throwTNTAt(aim)
-            if okThrow then
-                st.thrown = (st.thrown or 0) + 1
-                st.cooldown = 0
-                FS.stats.shipTnt = (FS.stats.shipTnt or 0) + 1
-                fails = 0
-                if tnt.ammoManager and (tonumber(tnt.ammoManager.ammo) or 0) <= 0 then
-                    pcall(function() Signal.FireServer("removeItem", tnt.guid) end)
-                    pcall(function() inv.remove(tnt.guid) end)
-                end
-                print(string.format("[LeanHub] корабль: TNT %d/%d", st.thrown, SHIP_TNT_GOAL))
-                FS.dbg("SHIP", "throw counted", "thrown=", st.thrown, "/", SHIP_TNT_GOAL,
-                    "ship=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
-                    "ctx=", FS.dbgContext())
-            else
-                fails += 1
-                if fails >= 3 then
-                    st.cooldown = os.clock() + 2
-                    break
-                end
-            end
-            task.wait(FS.jitter(0.12, 0.12))
-        end
-
-        if (st.thrown or 0) >= SHIP_TNT_GOAL then
-            st.done = ship
-            print(string.format("[LeanHub] корабль: закинуто %d/%d TNT — перехожу к следующему циклу",
-                st.thrown, SHIP_TNT_GOAL))
-            FS.dbg("SHIP", "bombing done", "thrown=", st.thrown, "ctx=", FS.dbgContext())
-        end
-    end
-end
 
 -- форвард: функции рождественского режима определяются в блоке Christmas Event ниже
 local christmasAutoTick
@@ -8309,14 +8141,6 @@ task.spawn(function()
                 return
             end
 
-            -- 6.5: автовзрыв корабля (после избранного; нет корабля — цикл пропускается)
-            if cfg.autoBlowShip and FS.shipAutoAvailable and FS.shipAutoAvailable() then
-                if christmasAutoTick then christmasAutoTick() end
-                FS.shipAutoStep()
-                did = true
-                return
-            end
-
             -- Рождественский режим: когда нечего делать и стоим в сейфзоне —
             -- выполняем все активные квесты (кейсы, мебель, банкоматы, подарки)
             if cfg.christmasMode and christmasIdleStep then
@@ -8495,7 +8319,7 @@ Tabs.Favorites:AddButton({
 
 Tabs.AutoFarm:AddParagraph({
     Title = "АвтоФарм",
-    Content = "Приоритеты: здоровье → постоянное избранное (вне очереди) → банк → ювелирка → сейфы → treasure map → деньги → печеньки → избранное → взрыв корабля → квесты. Переключение циклов автоматическое, телепорты централизованы.",
+    Content = "Приоритеты: здоровье → постоянное избранное (вне очереди) → банк → ювелирка → сейфы → treasure map → деньги → печеньки → избранное → квесты. Переключение циклов автоматическое, телепорты централизованы.",
 })
 
 -- живой статус (своим лейблом — обновляется каждую секунду)
@@ -8644,16 +8468,6 @@ Tabs.AutoFarm:AddToggle("AutoUseBoxes", {
     Default = cfg.autoUseBoxes == true,
     Callback = function(state)
         cfg.autoUseBoxes = state
-        scheduleConfigSave(0.35)
-    end,
-})
-
-Tabs.AutoFarm:AddToggle("AutoBlowShip", {
-    Title = "Автовзрыв корабля",
-    Description = "25 TNT в пиратский корабль (TNT докупается сам); нет корабля — цикл пропускается",
-    Default = cfg.autoBlowShip ~= false,
-    Callback = function(state)
-        cfg.autoBlowShip = state
         scheduleConfigSave(0.35)
     end,
 })
@@ -11069,7 +10883,6 @@ local function christmasAnyOtherCyclePending()
         end
     end
     if cfg.autoFav and favAvailable() then return true end
-    if cfg.autoBlowShip and FS.shipAutoAvailable and FS.shipAutoAvailable() then return true end
     return false
 end
 
@@ -12058,7 +11871,6 @@ Tabs.Settings:AddButton({
         cfg.spyInterval = 10
         cfg.spyWebhook = true
         cfg.christmasMode = false
-        cfg.autoBlowShip = true
         cfg.autoAirdrop = false
         cfg.autoSellDealer = false
         cfg.autoCases = false
@@ -12150,7 +11962,6 @@ Tabs.Settings:AddButton({
         syncReset("SpyPlayers", "")
         syncReset("SpyInterval", 10)
         syncReset("SpyWebhook", true)
-        syncReset("AutoBlowShip", true)
         syncReset("AutoAirdrop", false)
         syncReset("AutoSellDealer", false)
         syncReset("AutoCases", false)
@@ -12255,7 +12066,6 @@ Tabs.Settings:AddButton({
         syncLoad("SpyPlayers", cfg.spyPlayers)
         syncLoad("SpyInterval", cfg.spyInterval)
         syncLoad("SpyWebhook", cfg.spyWebhook)
-        syncLoad("AutoBlowShip", cfg.autoBlowShip)
         syncLoad("AutoAirdrop", cfg.autoAirdrop == true)
         syncLoad("AutoSellDealer", cfg.autoSellDealer == true)
         syncLoad("AutoCases", cfg.autoCases == true)
@@ -12356,7 +12166,6 @@ do
     syncOpt("SpyPlayers", src.spyPlayers)
     syncOpt("SpyInterval", src.spyInterval)
     syncOpt("SpyWebhook", src.spyWebhook)
-    syncOpt("AutoBlowShip", src.autoBlowShip)
     syncOpt("AutoAirdrop", src.autoAirdrop == true)
     syncOpt("AutoSellDealer", src.autoSellDealer == true)
     syncOpt("AutoCases", src.autoCases == true)
