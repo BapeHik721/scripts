@@ -7187,7 +7187,7 @@ local function fetchHopCandidates()
     local cursor = ""
     local apiOk = false
     local retryAfter = nil
-    local reqFn = request or http_request or syn_request
+    local reqFn = request or http_request
     for _ = 1, 3 do
         local url = string.format(
             "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
