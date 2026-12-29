@@ -7148,22 +7148,94 @@ local christmasIdleStep
 local hopBlacklist = {}
 
 local function fetchHopCandidates()
+    local CACHE_FILE = "ohio_hop_servers_cache.json"
+    local cached = nil
+    local okCache, ctxt = pcall(readfile, CACHE_FILE)
+    if okCache and type(ctxt) == "string" and ctxt ~= "" then
+        local okDec, cdata = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(ctxt)
+        end)
+        if okDec and type(cdata) == "table" and type(cdata.servers) == "table" then
+            local upd = tonumber(cdata.updatedAt) or 0
+            if os.time() - upd <= 1200 then
+                cached = {}
+                for _, id in ipairs(cdata.servers) do
+                    if type(id) == "string" and id ~= game.JobId then
+                        cached[#cached + 1] = id
+                    end
+                end
+            end
+        end
+    end
+    local function cachedCopy()
+        local res = {}
+        if type(cached) == "table" then
+            for _, id in ipairs(cached) do
+                if type(id) == "string" and id ~= game.JobId then
+                    res[#res + 1] = id
+                end
+            end
+        end
+        return res
+    end
+    -- при 429/ошибке API не долбим запросами каждые 4 секунды
+    if os.clock() < (FS.hopApiCooldownUntil or 0) then
+        return cachedCopy()
+    end
+
     local out = {}
     local cursor = ""
+    local apiOk = false
+    local retryAfter = nil
+    local reqFn = request or http_request or syn_request
     for _ = 1, 3 do
         local url = string.format(
             "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
             game.PlaceId,
             cursor ~= "" and ("&cursor=" .. cursor) or ""
         )
-        local ok, body = pcall(function()
-            return game:HttpGet(url)
-        end)
-        if not ok or type(body) ~= "string" then break end
+        local body = nil
+        if type(reqFn) == "function" then
+            local okReq, res = pcall(function()
+                return reqFn({
+                    Url = url,
+                    Method = "GET",
+                    Headers = { ["Cache-Control"] = "no-cache" },
+                })
+            end)
+            if okReq and type(res) == "table" then
+                local code = tonumber(res.StatusCode)
+                if code == 200 and type(res.Body) == "string" then
+                    body = res.Body
+                else
+                    if code == 429 then
+                        local h = res.Headers
+                        if type(h) == "table" then
+                            retryAfter = tonumber(h["retry-after"] or h["Retry-After"])
+                        end
+                    end
+                    break
+                end
+            else
+                break
+            end
+        else
+            local okGet, b = pcall(function()
+                return game:HttpGet(url)
+            end)
+            if okGet and type(b) == "string" then
+                body = b
+            else
+                break
+            end
+        end
         local ok2, data = pcall(function()
             return game:GetService("HttpService"):JSONDecode(body)
         end)
-        if not ok2 or type(data) ~= "table" or type(data.data) ~= "table" then break end
+        if not ok2 or type(data) ~= "table" or type(data.data) ~= "table" then
+            break
+        end
+        apiOk = true
         for _, s in ipairs(data.data) do
             local id = s.id
             if type(id) == "string" and id ~= game.JobId
@@ -7174,7 +7246,29 @@ local function fetchHopCandidates()
         cursor = data.nextPageCursor
         if type(cursor) ~= "string" or cursor == "" then break end
     end
-    return out
+
+    if apiOk then
+        FS.hopApiCooldownUntil = 0
+        if #out > 0 then
+            pcall(function()
+                writefile(CACHE_FILE, game:GetService("HttpService"):JSONEncode({
+                    updatedAt = os.time(),
+                    servers = out,
+                }))
+            end)
+        else
+            FS.hopApiCooldownUntil = os.clock() + 10
+        end
+        return out
+    end
+
+    local waitSec = retryAfter and math.max(10, math.min(300, retryAfter)) or 45
+    FS.hopApiCooldownUntil = os.clock() + waitSec
+    if FS.dbg then
+        pcall(FS.dbg, "HOP", "api failed", "cooldown=", tostring(waitSec),
+            "cached=", tostring(cached and #cached or 0))
+    end
+    return cachedCopy()
 end
 
 local function pickHopServer(minAwayMinutes)
