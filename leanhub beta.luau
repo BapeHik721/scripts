@@ -1770,14 +1770,10 @@ local hopMode = false
 local HOP_HISTORY_FILE = "ohio_serverhop_history.txt"
 local hopHistory = {}
 
-local function saveHopHistory()
-    hopHistory[game.JobId] = os.time()
-    pcall(function()
-        writefile(HOP_HISTORY_FILE, game:GetService("HttpService"):JSONEncode({ servers = hopHistory }))
-    end)
-end
-
-local function loadHopHistory()
+-- Читаем файл истории с диска и объединяем с локальной таблицей.
+-- Файл общий для всех клиентов Real, поэтому благодаря merge каждый аккаунт
+-- видит сервера, которые недавно посетили остальные, а не только свои.
+local function mergeHopHistoryFromFile()
     local ok, txt = pcall(readfile, HOP_HISTORY_FILE)
     if ok and type(txt) == "string" and txt ~= "" then
         local ok2, data = pcall(function()
@@ -1786,14 +1782,29 @@ local function loadHopHistory()
         if ok2 and type(data) == "table" and type(data.servers) == "table" then
             for k, v in pairs(data.servers) do
                 if type(k) == "string" then
-                    hopHistory[k] = tonumber(v)
+                    local ts = tonumber(v)
+                    if ts and (hopHistory[k] == nil or ts > hopHistory[k]) then
+                        hopHistory[k] = ts
+                    end
                 end
             end
         end
     end
 end
 
-loadHopHistory()
+local function saveHopHistory()
+    mergeHopHistoryFromFile()
+    hopHistory[game.JobId] = os.time()
+    local cutoff = os.time() - 7 * 86400
+    for k, ts in pairs(hopHistory) do
+        if type(ts) ~= "number" or ts < cutoff then hopHistory[k] = nil end
+    end
+    pcall(function()
+        writefile(HOP_HISTORY_FILE, game:GetService("HttpService"):JSONEncode({ servers = hopHistory }))
+    end)
+end
+
+mergeHopHistoryFromFile()
 
 local function applyHopConfig(t)
     if type(t) ~= "table" then return false end
@@ -1804,6 +1815,15 @@ local function applyHopConfig(t)
     if t.money ~= nil then cfg.farmCash = t.money == true end
     if t.favorites ~= nil then cfg.autoFav = t.favorites == true end
     if t.useBoxes ~= nil then cfg.autoUseBoxes = t.useBoxes == true end
+    if t.jewelry ~= nil then cfg.farmJewelry = t.jewelry == true end
+    if t.treasure ~= nil then cfg.farmTreasureMap = t.treasure == true end
+    if t.storeGems ~= nil then cfg.autoStoreGems = t.storeGems == true end
+    if t.airdrop ~= nil then cfg.autoAirdrop = t.airdrop == true end
+    if t.sellDealer ~= nil then cfg.autoSellDealer = t.sellDealer == true end
+    if t.autoCases ~= nil then cfg.autoCases = t.autoCases == true end
+    if t.autoCasesReserve ~= nil then
+        cfg.autoCasesReserve = tonumber(t.autoCasesReserve) or cfg.autoCasesReserve
+    end
     if t.christmas ~= nil then
         cfg.christmasMode = t.christmas == true
     elseif t.christmasMode ~= nil then
@@ -7324,6 +7344,129 @@ end
 local christmasAutoTick
 local christmasIdleStep
 
+-- Один шаг обычного AutoFarm: используется и основным циклом, и ServerHop-режимом
+-- (чтобы ServerHop использовал те же функции: ключкарты, избранное, аирдропы,
+-- дилер, кейсы, открытие своих кейсов, Gem Cabinet, банк/ювелирка/сейфы/деньги/печеньки,
+-- Christmas и т.д.). Возвращает true, если было выполнено действие.
+FS.autoFarmTick = function()
+    if dead() then
+        if not FS.dbgWasDead then
+            FS.dbgWasDead = true
+            FS.dbg("PLAYER", "DEAD", "ctx=", FS.dbgContext())
+        end
+        task.wait(1)
+        return false
+    elseif FS.dbgWasDead then
+        FS.dbgWasDead = false
+        FS.dbg("PLAYER", "RESPAWNED/ALIVE", "ctx=", FS.dbgContext())
+    end
+
+    -- скрытный режим: между действиями персонаж сидит в сейф-зоне (под картой),
+    -- а к целям телепортируется только под карту прямо под ними
+    if FS.stealth and FS.stealth.isEnabled() then
+        FS.stealth.safeZone()
+    end
+
+    -- 0.1: ForceField (щит) на персонаже — идём вперёд 0.5 c, чтобы он пропал
+    if FS.walkOffForceFieldStep and FS.walkOffForceFieldStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0. здоровье — абсолютный приоритет
+    if healthLow() then
+        if not FS.dbgLowHp then
+            FS.dbgLowHp = true
+            FS.dbg("PLAYER", "LOW HP -> heal", "hp=", FS.dbgHP(), "ctx=", FS.dbgContext())
+        end
+        if christmasAutoTick then christmasAutoTick() end
+        healthStep()
+        return true
+    elseif FS.dbgLowHp then
+        FS.dbgLowHp = false
+        FS.dbg("PLAYER", "HP OK", "hp=", FS.dbgHP(), "ctx=", FS.dbgContext())
+    end
+
+    -- 0.25: закрытые keycard-двери — тратим подходящий keycard и открываем
+    if FS.openKeycardDoorsStep and FS.openKeycardDoorsStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.5: независимое избранное — постоянный избранный подбираем сразу,
+    -- прерывая любой текущий цикл
+    if cfg.independentFavorites and FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.52: авто-аирдропы (лут активных + Airdrop Marker / Santa Signal под ноги)
+    if FS.airdropAutoStep and FS.airdropAutoStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.54: авто-продажа дилеру (Black Market) без телепорта
+    if FS.dealerSellStep and FS.dealerSellStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.56: авто-покупка и открытие кейсов за $ с резервом денег
+    if FS.autoCasesStep and FS.autoCasesStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.57: раз в 10 секунд сканировать и открывать кейсы, которые уже есть у игрока
+    if FS.openOwnedCasesStep and FS.openOwnedCasesStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.6: авто-складывание постоянных избранных гемов/рингов в Gem Cabinet дома
+    if FS.autoStoreGemsStep and FS.autoStoreGemsStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 2..4: банк -> ювелирка -> сейфы -> treasure map -> деньги -> печеньки
+    for _, cyc in ipairs(CYCLES) do
+        if cfg[cyc.key] and cyc.check() then
+            if christmasAutoTick then christmasAutoTick() end
+            cyc.step()
+            return true
+        end
+    end
+
+    -- 6: избранное
+    if cfg.autoFav and favAvailable() then
+        if christmasAutoTick then christmasAutoTick() end
+        favStep()
+        return true
+    end
+
+    -- Рождественский режим: когда нечего делать и стоим в сейфзоне —
+    -- выполняем все активные квесты (кейсы, мебель, банкоматы, подарки)
+    if cfg.christmasMode and christmasIdleStep then
+        if christmasIdleStep() then
+            return true
+        end
+    end
+
+    -- бездействие: сначала докупаем TNT до 5, потом сидим на точке лечения
+    -- (деньги / избранное / сейф / банк появятся — телепортнёмся туда,
+    --  после выполнения вернёмся сюда же следующим тиком)
+    if countOwned("TNT") < 5 and os.clock() >= (FS.tntIdleNext or 0) then
+        FS.tntIdleNext = os.clock() + 60
+        print("[LeanHub] бездействие: докупаю TNT до 5")
+        Buyer.ensure("TNT", 5)
+    elseif (playerPos() - HEAL_POS).Magnitude > 10 then
+        TP.go(HEAL_POS, { up = 0 })
+    end
+    return false
+end
+
 ---------------------------------------------------------------------------
 -- ServerHop: одноцикловый проход и прыжок на новый сервер
 ---------------------------------------------------------------------------
@@ -7454,14 +7597,93 @@ local function fetchHopCandidates()
     return cachedCopy()
 end
 
+-- Общий реестр для ServerHop-клиентов: пишем тот же ohio_bot_<UserId>.json,
+-- что и обычный AutoFarm/registry. Так hop-клиенты видят друг друга (и обычные
+-- клиенты видят hop-клиентов) и не выбирают один и тот же сервер.
+local HOP_PEER_PREFIX = "ohio_bot_"
+local HOP_PEER_SUFFIX = ".json"
+local HOP_PEER_TTL = 30
+local hopClaimTarget = ""
+
+local function writeHopClaim(jobIdVal, targetVal)
+    local target = tostring(targetVal or "")
+    local payload = {
+        active = true,
+        placeId = game.PlaceId,
+        userId = tonumber(LP.UserId) or 0,
+        name = tostring(LP.Name or ""),
+        jobId = tostring(jobIdVal or ""),
+        targetJobId = target,
+        state = (target ~= "") and "claim" or "active",
+        jobSince = os.time(),
+        epoch = MY_EPOCH,
+        updatedAt = os.time(),
+    }
+    pcall(function()
+        writefile(HOP_PEER_PREFIX .. tostring(LP.UserId) .. HOP_PEER_SUFFIX,
+            game:GetService("HttpService"):JSONEncode(payload))
+    end)
+    hopClaimTarget = target
+end
+
+-- busy[jobId] = true — сервер сейчас занят другим клиентом LeanHub;
+-- claims[jobId] = minUserId — другой клиент целится/зарезервировал этот сервер.
+local function readHopPeerState()
+    local busy, claims = {}, {}
+    local okList, files = pcall(listfiles, "")
+    if not okList or type(files) ~= "table" then return busy, claims end
+    local now = os.time()
+    local myId = tonumber(LP.UserId) or 0
+    local seen = {}
+    for _, entry in ipairs(files) do
+        local base = tostring(entry):match("([^/\\]+)$") or tostring(entry)
+        if not seen[base] and base:sub(1, #HOP_PEER_PREFIX) == HOP_PEER_PREFIX
+            and base:sub(-#HOP_PEER_SUFFIX) == HOP_PEER_SUFFIX then
+            seen[base] = true
+            local isFile = false
+            pcall(function() isFile = isfile(base) end)
+            if isFile then
+                local okr, txt = pcall(readfile, base)
+                if okr and type(txt) == "string" and txt ~= "" then
+                    local okj, d = pcall(function()
+                        return game:GetService("HttpService"):JSONDecode(txt)
+                    end)
+                    if okj and type(d) == "table" then
+                        local uid = tonumber(d.userId)
+                            or tonumber(base:sub(#HOP_PEER_PREFIX + 1, #base - #HOP_PEER_SUFFIX))
+                        local upd = tonumber(d.updatedAt) or 0
+                        local age = now - upd
+                        local placeOk = (d.placeId == nil) or (tonumber(d.placeId) == game.PlaceId)
+                        if uid and uid ~= myId and age >= -5 and age <= HOP_PEER_TTL
+                            and d.active ~= false and placeOk then
+                            local job = tostring(d.jobId or "")
+                            local tgt = tostring(d.targetJobId or "")
+                            if job ~= "" then busy[job] = true end
+                            if tgt ~= "" then
+                                local prev = claims[tgt]
+                                if not prev or uid < prev then claims[tgt] = uid end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return busy, claims
+end
+
 local function pickHopServer(minAwayMinutes)
+    mergeHopHistoryFromFile()
     local now = os.time()
     local awayMin = tonumber(minAwayMinutes) or tonumber(cfg.hopMinAway) or 10
     local minAway = math.max(0, awayMin) * 60
+    local busy, claims = readHopPeerState()
+    local cur = tostring(game.JobId or "")
     for _, id in ipairs(fetchHopCandidates()) do
         local last = hopHistory[id]
         local black = hopBlacklist[id] or 0
-        if os.clock() >= black and (not last or (now - last) >= minAway) then
+        if id ~= cur and not busy[id] and not claims[id]
+            and os.clock() >= black and (not last or (now - last) >= minAway) then
             return id
         end
     end
@@ -7470,207 +7692,118 @@ end
 
 local function doServerHop()
     saveHopHistory()
+    local myId = tonumber(LP.UserId) or 0
+    local curJob = tostring(game.JobId or "")
     while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH do
         local id = pickHopServer()
         if id then
-            print("[LeanHub] hop -> " .. id)
-            local ok, err = pcall(function()
-                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, LP)
-            end)
-            if ok then
-                return true -- телепорт пошёл; на новом сервере скрипт стартует заново
+            -- Резервируем выбранный сервер в общем реестре, чтобы другой аккаунт
+            -- не прыгнул туда же. При одновременной заявке побеждает меньший UserId.
+            writeHopClaim(curJob, id)
+            task.wait(0.7 + math.random() * 0.35)
+            local busy, claims = readHopPeerState()
+            local rival = claims[id]
+            if busy[id] or (rival and rival < myId) then
+                hopBlacklist[id] = os.clock() + 300
+                writeHopClaim(curJob, "")
+                print("[LeanHub] hop: " .. id .. " уже занят/зарезервирован ("
+                    .. (rival and ("user " .. tostring(rival)) or "active job") .. ") — беру другой")
+                task.wait(0.2)
+                continue
+            else
+                print("[LeanHub] hop -> " .. id)
+                local ok, err = pcall(function()
+                    game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, LP)
+                end)
+                if ok then
+                    return true -- телепорт пошёл; на новом сервере скрипт стартует заново
+                end
+                warn("[LeanHub] hop fail: " .. tostring(err))
+                writeHopClaim(curJob, "")
+                hopBlacklist[id] = os.clock() + 300 -- не пробуем тот же сервер 5 минут
             end
-            warn("[LeanHub] hop fail: " .. tostring(err))
-            hopBlacklist[id] = os.clock() + 300 -- не пробуем тот же сервер 5 минут
         end
         task.wait(math.max(5, cfg.hopRetry or 20))
     end
     return false
 end
 
--- после хопа на новом сервере: настоящее движение WASD, пока не спадёт спавн-щит (ForceField)
-local function hopWaitSpawnShield()
-    local VIM = game:GetService("VirtualInputManager")
-    local function key(code, down)
-        pcall(function()
-            VIM:SendKeyEvent(down, code, false, game)
-        end)
-    end
-    local function releaseAll()
-        key(Enum.KeyCode.W, false)
-        key(Enum.KeyCode.A, false)
-        key(Enum.KeyCode.S, false)
-        key(Enum.KeyCode.D, false)
-    end
-
-    local seq = { Enum.KeyCode.W, Enum.KeyCode.S, Enum.KeyCode.A, Enum.KeyCode.D }
-    local idx = 1
-    local deadline = os.clock() + 30
-    local announced = false
-    while os.clock() < deadline do
-        if stopped or not hopMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then
-            releaseAll()
-            return
-        end
-        local c = LP.Character
-        local humC = c and c:FindFirstChildOfClass("Humanoid")
-        if not (c and humC and humC.Health > 0) then
-            task.wait(0.5)
-            continue
-        end
-        if not c:FindFirstChildOfClass("ForceField") then
-            releaseAll()
-            return
-        end
-        if not announced then
-            announced = true
-            print("[LeanHub] hop: спавн-щит активен — двигаюсь на WASD до его снятия")
-        end
-        local code = seq[idx]
-        idx = idx % #seq + 1
-        key(code, true)
-        task.wait(0.6)
-        key(code, false)
-        task.wait(0.1)
-    end
-    releaseAll()
-end
-
-local function hopDrainBank()
-    local guard = 0
-    while not stopped and bankAvailable() and guard < 300 do
-        guard += 1
-        if dead() then
-            task.wait(1)
-        elseif healthLow() then
-            healthStep()
-        else
-            local ok, err = pcall(bankStep)
-            if not ok then warn("[LeanHub] hop bank: " .. tostring(err)) end
-        end
-        task.wait(0.25)
-    end
-end
-
-local function hopSafesPhase()
-    -- бюджет попыток от числа сейфов на входе: новые сейфы после фазы не открываем
-    local budget = (#safeCandidates() + 2) * 3
-    local attempts = 0
-    while attempts < budget and not stopped and safeAvailable() do
-        attempts += 1
-        if dead() then
-            task.wait(1)
-        elseif healthLow() then
-            healthStep()
-        else
-            local ok, err = pcall(safeStep)
-            if not ok then warn("[LeanHub] hop safe: " .. tostring(err)) end
-        end
-        task.wait(0.25)
-    end
-end
-
-local function hopFavoritesPhase()
-    if not cfg.autoFav then return end
-    local target = math.max(0, cfg.hopFavSec or 13)
-    local elapsed = 0
-    while elapsed < target and not stopped and hopMode do
-        if dead() then
-            task.wait(1)
-        elseif healthLow() then
-            -- пауза таймера: лечимся, время избранного не идёт
-            healthStep()
-            task.wait(0.5)
-        elseif cfg.farmBank and bankAvailable() then
-            -- банк отрегенился: лутаем его, таймер избранного на паузе
-            hopDrainBank()
-        else
-            local t0 = os.clock()
-            if favAvailable() then
-                local ok, err = pcall(favStep)
-                if not ok then warn("[LeanHub] hop fav: " .. tostring(err)) end
-            else
-                task.wait(0.5)
-            end
-            elapsed += os.clock() - t0
-        end
-    end
-end
-
+-- ServerHop использует тот же FS.autoFarmTick, что и обычный AutoFarm:
+-- банк/ювелирка/сейфы/treasure/деньги/печеньки, keycard-двери, избранное,
+-- аирдропы, дилер, кейсы (включая открытие своих), Gem Cabinet, Christmas и т.д.
 task.spawn(function()
-    -- Christmas-фаза для ServerHop: ломает подарки и выполняет доступные
-    -- рождественские квесты на текущем сервере перед хопом.
-    -- (внутри task.spawn, чтобы не тратить лишний local-регистр main-чанка)
-    local function hopChristmasPhase()
-        if not cfg.christmasMode then return end
-        if christmasAutoTick then pcall(christmasAutoTick) end
-        local budget = math.max(1, tonumber(cfg.hopChristmasSec) or 20)
-        local deadline = os.clock() + budget
-        local idleCount = 0
-        while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
-            and os.clock() < deadline do
-            if dead() then
-                task.wait(1)
-            elseif healthLow() then
-                healthStep()
-                task.wait(0.5)
-            elseif not christmasIdleStep then
-                task.wait(0.1)
-            else
-                local ok, did = pcall(christmasIdleStep)
-                if not ok then
-                    warn("[LeanHub] hop christmas: " .. tostring(did))
-                    break
-                end
-                if did then
-                    idleCount = 0
-                    task.wait(0.05)
-                else
-                    idleCount += 1
-                    if (playerPos() - HEAL_POS).Magnitude > 10 then
-                        TP.go(HEAL_POS, { up = 0 })
-                    end
-                    task.wait(0.3)
-                    if idleCount >= 4 then break end
-                end
-            end
+    local function hopCyclesAvailable()
+        for _, cyc in ipairs(CYCLES) do
+            if cfg[cyc.key] and cyc.check() then return true end
         end
-        if christmasAutoTick then pcall(christmasAutoTick) end
+        return false
     end
+
+    local function hopTickOnce()
+        if type(FS.autoFarmTick) ~= "function" then return false end
+        local ok, did = pcall(FS.autoFarmTick)
+        if not ok then
+            warn("[LeanHub] hop autoFarmTick: " .. tostring(did))
+            FS.dbg("ERROR", "hop tick", "err=", tostring(did), "ctx=", FS.dbgContext())
+            task.wait(1)
+            return false
+        end
+        return did == true
+    end
+
+    -- heartbeat общего реестра: пока идёт проход по серверу, держим запись
+    -- ohio_bot_<UserId>.json свежей, чтобы другие аккаунты не прыгнули сюда же.
+    task.spawn(function()
+        while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
+            if hopMode then
+                writeHopClaim(tostring(game.JobId or ""), hopClaimTarget or "")
+            end
+            task.wait(5)
+        end
+    end)
 
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
         if not hopMode then
             task.wait(0.5)
             continue
         end
-        saveHopHistory()
-        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
-        hopWaitSpawnShield()
-        print("[LeanHub] hop-цикл: банк")
-        if cfg.farmBank then hopDrainBank() end
-        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
-        -- сразу после 1 этапа: шаг назад на 1 стад
-        do
-            local c = LP.Character
-            local r = c and c:FindFirstChild("HumanoidRootPart")
-            if r then
-                local look = r.CFrame.LookVector
-                local flat = Vector3.new(look.X, 0, look.Z)
-                if flat.Magnitude > 0.1 then
-                    flat = flat.Unit
-                    TP.go(Vector3.new(r.Position.X - flat.X, r.Position.Y, r.Position.Z - flat.Z), { up = 0 })
-                end
-            end
+        while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH
+            and (type(FS.autoFarmTick) ~= "function"
+                or type(FS.walkOffForceFieldStep) ~= "function"
+                or type(FS.openOwnedCasesStep) ~= "function") do
+            task.wait(0.05)
         end
-        print("[LeanHub] hop-цикл: сейфы")
-        if cfg.farmSafe then hopSafesPhase() end
+        if stopped or not hopMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then break end
+        saveHopHistory()
+        writeHopClaim(tostring(game.JobId or ""), "")
+        if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+        print("[LeanHub] hop-цикл: обычный AutoFarm (банк/сейфы/ювелирка/кейсы/избранное/Christmas и т.д.)")
+        local drainGuard = 0
+        while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
+            and drainGuard < 600 and hopCyclesAvailable() do
+            drainGuard += 1
+            local did = hopTickOnce()
+            task.wait(did and 0.25 or 0.5)
+        end
         if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         print("[LeanHub] hop-цикл: избранное на " .. tostring(cfg.hopFavSec) .. " c")
-        hopFavoritesPhase()
+        local favTarget = math.max(0, tonumber(cfg.hopFavSec) or 13)
+        local favStart = os.clock()
+        while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
+            and (os.clock() - favStart) < favTarget do
+            local did = hopTickOnce()
+            task.wait(did and 0.25 or 0.5)
+        end
         if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         if cfg.christmasMode then
             print("[LeanHub] hop-цикл: Christmas " .. tostring(cfg.hopChristmasSec or 20) .. " c")
-            hopChristmasPhase()
+            local xmasTarget = math.max(0, tonumber(cfg.hopChristmasSec) or 20)
+            local xmasStart = os.clock()
+            while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
+                and (os.clock() - xmasStart) < xmasTarget do
+                local did = hopTickOnce()
+                task.wait(did and 0.25 or 0.5)
+            end
         end
         if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
         print("[LeanHub] hop-цикл: прыжок на новый сервер")
@@ -8443,133 +8576,7 @@ task.spawn(function()
         local ok, err = pcall(function()
             if not cfg.farm or Fluent.Unloaded then return end
             if hopMode then return end -- в hop-режиме работает только hop-стейт-машина
-            if dead() then
-                if not FS.dbgWasDead then
-                    FS.dbgWasDead = true
-                    FS.dbg("PLAYER", "DEAD", "ctx=", FS.dbgContext())
-                end
-                task.wait(1)
-                return
-            elseif FS.dbgWasDead then
-                FS.dbgWasDead = false
-                FS.dbg("PLAYER", "RESPAWNED/ALIVE", "ctx=", FS.dbgContext())
-            end
-
-            -- скрытный режим: между действиями персонаж сидит в сейф-зоне (под картой),
-            -- а к целям телепортируется только под карту прямо под ними
-            if FS.stealth and FS.stealth.isEnabled() then
-                FS.stealth.safeZone()
-            end
-
-            -- 0.1: ForceField (щит) на персонаже — идём вперёд 0.5 c, чтобы он пропал
-            if FS.walkOffForceFieldStep and FS.walkOffForceFieldStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0. здоровье — абсолютный приоритет
-            if healthLow() then
-                if not FS.dbgLowHp then
-                    FS.dbgLowHp = true
-                    FS.dbg("PLAYER", "LOW HP -> heal", "hp=", FS.dbgHP(), "ctx=", FS.dbgContext())
-                end
-                if christmasAutoTick then christmasAutoTick() end
-                healthStep()
-                did = true
-                return
-            elseif FS.dbgLowHp then
-                FS.dbgLowHp = false
-                FS.dbg("PLAYER", "HP OK", "hp=", FS.dbgHP(), "ctx=", FS.dbgContext())
-            end
-
-            -- 0.25: закрытые keycard-двери — тратим подходящий keycard и открываем
-            if FS.openKeycardDoorsStep and FS.openKeycardDoorsStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0.5: независимое избранное — постоянный избранный подбираем сразу,
-            -- прерывая любой текущий цикл
-            if cfg.independentFavorites and FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0.52: авто-аирдропы (лут активных + Airdrop Marker / Santa Signal под ноги)
-            if FS.airdropAutoStep and FS.airdropAutoStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0.54: авто-продажа дилеру (Black Market) без телепорта
-            if FS.dealerSellStep and FS.dealerSellStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0.56: авто-покупка и открытие кейсов за $ с резервом денег
-            if FS.autoCasesStep and FS.autoCasesStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0.57: раз в 10 секунд сканировать и открывать кейсы, которые уже есть у игрока
-            if FS.openOwnedCasesStep and FS.openOwnedCasesStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 0.6: авто-складывание постоянных избранных гемов/рингов в Gem Cabinet дома
-            if FS.autoStoreGemsStep and FS.autoStoreGemsStep() then
-                if christmasAutoTick then christmasAutoTick() end
-                did = true
-                return
-            end
-
-            -- 2..4: банк -> ювелирка -> сейфы -> treasure map -> деньги -> печеньки
-            for _, cyc in ipairs(CYCLES) do
-                if cfg[cyc.key] and cyc.check() then
-                    if christmasAutoTick then christmasAutoTick() end
-                    cyc.step()
-                    did = true
-                    return
-                end
-            end
-
-            -- 6: избранное
-            if cfg.autoFav and favAvailable() then
-                if christmasAutoTick then christmasAutoTick() end
-                favStep()
-                did = true
-                return
-            end
-
-            -- Рождественский режим: когда нечего делать и стоим в сейфзоне —
-            -- выполняем все активные квесты (кейсы, мебель, банкоматы, подарки)
-            if cfg.christmasMode and christmasIdleStep then
-                if christmasIdleStep() then
-                    did = true
-                    return
-                end
-            end
-
-            -- бездействие: сначала докупаем TNT до 5, потом сидим на точке лечения
-            -- (деньги / избранное / сейф / банк появятся — телепортнёмся туда,
-            --  после выполнения вернёмся сюда же следующим тиком)
-            if countOwned("TNT") < 5 and os.clock() >= (FS.tntIdleNext or 0) then
-                FS.tntIdleNext = os.clock() + 60
-                print("[LeanHub] бездействие: докупаю TNT до 5")
-                Buyer.ensure("TNT", 5)
-            elseif (playerPos() - HEAL_POS).Magnitude > 10 then
-                TP.go(HEAL_POS, { up = 0 })
-            end
+            did = FS.autoFarmTick()
         end)
 
         if not ok then
@@ -9508,8 +9515,9 @@ Tabs.ServerHop:AddSlider("HopRetry", {
     end,
 })
 
--- ЗАПОЛНИТЕ свой GitHub: raw-ссылка на leanhub.luau (в репозитории)
-local HOP_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub.luau"
+-- ServerHop должен запускать ту же актуальную версию скрипта (leanhub beta.luau),
+-- что и обычный AutoFarm, а не старый leanhub.luau.
+local HOP_LOADSTRING_URL = OHIO_LOADSTRING_URL
 
 local function buildHopCopyText()
     local items = {}
@@ -9535,6 +9543,13 @@ local function buildHopCopyText()
             math.floor(cfg.hopFavSec or 13), math.floor(cfg.hopChristmasSec or 20),
             math.floor(tonumber(cfg.minGingerbread) or 0),
             math.floor(cfg.hopMinAway or 10), math.floor(cfg.hopRetry or 20)
+        ),
+        string.format(
+            "  jewelry = %s, treasure = %s, storeGems = %s, airdrop = %s, sellDealer = %s, autoCases = %s, autoCasesReserve = %d,",
+            tostring(cfg.farmJewelry == true), tostring(cfg.farmTreasureMap == true),
+            tostring(cfg.autoStoreGems == true), tostring(cfg.autoAirdrop == true),
+            tostring(cfg.autoSellDealer == true), tostring(cfg.autoCases == true),
+            math.floor(tonumber(cfg.autoCasesReserve) or 30000)
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
@@ -13279,7 +13294,7 @@ do
                 end
             else
                 if lastActive ~= false then
-                    clearReg(false)
+                    if not hopMode then clearReg(false) end
                     lastActive = false
                     loggedStayJob = nil
                 end
