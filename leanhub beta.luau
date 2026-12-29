@@ -3597,9 +3597,9 @@ do
     end
 
     FS.autoRentHouseStep = function()
-        if hopMode or spyMode or SPY_ACTIVE then return false end
-        local hopCfg = getgenv().__OhioServerHopConfig
-        if type(hopCfg) == "table" and hopCfg.enabled ~= false then return false end
+        -- В ServerHop-режиме тоже арендуем дом на сервере (нужен Gem Cabinet),
+        -- вызов идёт из hop-цикла; spy-режим по-прежнему не трогаем.
+        if spyMode or SPY_ACTIVE then return false end
 
         -- Повторяем клиентскую часть игрового triggerSign после аренды:
         -- без ClientHouse.house = zone BuildDetection не считает дом своим,
@@ -4493,15 +4493,14 @@ local function safeStep()
     end
 
     local target = promptPos(entry.prompt)
-    -- авто-фикс: 1-я неудача — ещё раз скрытно с большей паузой;
-    -- 2-я и далее — временно обычный способ вплотную к сейфу, чтобы он точно открылся
-    local useVisibleFallback = failCount >= 2
-    local waitAfter = 0.55
-    if failCount == 1 then waitAfter = 0.9 end
-    if useVisibleFallback then waitAfter = 0.3 end
+    -- Скрытно пробуем недолго; если сервер не принял промпт из-под карты
+    -- (сейф не открылся), сразу же пробуем видимый способ вплотную к сейфу,
+    -- не откладывая на 8-20 секунд. Со 2-й попытки сразу visible.
+    local visibleFirst = failCount >= 1
+    local waitAfter = visibleFirst and 0.25 or 0.55
 
     FS.dbg("SAFE", "attempt", "safe=", modelName, "fail=", failCount,
-        "strategy=", useVisibleFallback and "visible_fallback" or "stealth_under",
+        "strategy=", visibleFirst and "visible_fallback" or "stealth_under",
         "target=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
         "lockpicks=", countOwned("Lockpick"),
         "promptEn=", tostring(entry.prompt and entry.prompt.Enabled),
@@ -4509,41 +4508,62 @@ local function safeStep()
 
     local done = false
     local fired = 0
-    do
-        -- спамим E, пока сейф не откроется (фаза не закончена)
-        if useVisibleFallback then
-            TP.go(target, { offset = 3, face = target })
-            task.wait(waitAfter)
-        elseif FS.stealth and FS.stealth.isEnabled() then
-            FS.stealth.hideAt(target, 5)
-            task.wait(waitAfter)
-        else
-            TP.go(target, { offset = 3, face = target })
-            task.wait(0.2)
-        end
-        local deadline = os.clock() + (useVisibleFallback and 12 or 8)
+    local usedVisible = visibleFirst
+    local interrupted = false
+
+    local function fireLoop(seconds)
+        local deadline = os.clock() + seconds
         while os.clock() < deadline do
             if stopped or dead() or healthLow() then break end
             if FS.serviceUrgentFavorites and FS.serviceUrgentFavorites() then
-                FS.dbg("SAFE", "interrupted by urgent favorites", "safe=", modelName, "fired=", fired)
-                return
-            end
-            if entry.model.Parent == nil then
-                done = true
+                interrupted = true
                 break
             end
+            if entry.model.Parent == nil then return true end
             local pr = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
-            if not pr or pr.Enabled == false then
-                done = true
-                break
-            end
+            if not pr or pr.Enabled == false then return true end
             firePrompt(pr)
             fired += 1
             task.wait(0.15)
         end
-        if not done and safeDone() then
-            done = true
+        if safeDone() then return true end
+        return false
+    end
+
+    local function placeVisible()
+        if FS.stealth and FS.stealth.isPinned() then FS.stealth.unpin() end
+        -- Ближе к сейфу и без смещения вверх: гарантированно в радиусе
+        -- оригинального серверного ProximityPrompt.
+        TP.go(target, { offset = 2, up = 1.5, face = target })
+        task.wait(0.3)
+    end
+
+    if visibleFirst then
+        usedVisible = true
+        placeVisible()
+        done = fireLoop(12)
+    else
+        if FS.stealth and FS.stealth.isEnabled() then
+            FS.stealth.hideAt(target, 5)
+            task.wait(waitAfter)
+        else
+            TP.go(target, { offset = 2, up = 1.5, face = target })
+            task.wait(0.2)
         end
+        -- Короткая скрытная попытка: не жжём 8 секунд, если сервер не принимает
+        done = fireLoop(2.8)
+        if not done and not interrupted and not stopped and not dead() and not healthLow() then
+            usedVisible = true
+            FS.dbg("SAFE", "stealth no effect -> visible fallback", "safe=", modelName,
+                "fired=", fired, "ctx=", FS.dbgContext())
+            placeVisible()
+            done = fireLoop(12)
+        end
+    end
+
+    if interrupted then
+        FS.dbg("SAFE", "interrupted by urgent favorites", "safe=", modelName, "fired=", fired)
+        return
     end
 
     if done then
@@ -4552,12 +4572,11 @@ local function safeStep()
         FS.safeFailCount[entry.model] = nil
         print("[LeanHub] сейф/сундук открыт: " .. modelName)
         FS.dbg("SAFE", "OPENED", "safe=", modelName, "failsBefore=", failCount,
-            "strategy=", useVisibleFallback and "visible_fallback" or "stealth_under",
+            "strategy=", usedVisible and "visible_fallback" or "stealth_under",
             "fired=", fired, "ctx=", FS.dbgContext())
     else
         local fails = failCount + 1
         FS.safeFailCount[entry.model] = fails
-        -- авто-фикс: через некоторое время пробуем снова (сначала скрытно, потом видимый фолбэк)
         local retry = fails == 1 and 8 or (fails == 2 and 20 or 45)
         FS.safeCd[entry.model] = os.clock() + retry
         local dist = "?"
@@ -4567,7 +4586,7 @@ local function safeStep()
             if h then dist = string.format("%.1f", (h.Position - target).Magnitude) end
         end)
         FS.dbg("SAFE", "FAILED", "safe=", modelName, "fails=", fails, "retryIn=", retry,
-            "strategy=", useVisibleFallback and "visible_fallback" or "stealth_under",
+            "strategy=", usedVisible and "visible_fallback" or "stealth_under",
             "fired=", fired, "dist=", dist,
             "promptEn=", tostring(entry.prompt and entry.prompt.Enabled),
             "modelParent=", tostring(entry.model.Parent ~= nil),
@@ -6426,19 +6445,38 @@ do
         return nil
     end
 
+    local GEM_STORE_PENDING_WAIT = 20 -- сек: дольше не ждём «висящий» гем в мире/банке
     FS.autoStoreGemsStep = function()
         if not cfg.autoStoreGems then return false end
-        -- сначала подбираем ВСЕ избранные гемы (мир/банк/ювелирка), только потом кладём в Gem Cabinet
+        -- Сначала стараемся подобрать избранные гемы из мира/банка/ювелирки,
+        -- но не блокируем складку навсегда, если гем недоступен (за стеклом,
+        -- в закрытом банке и т.п.): через 20 сек кладём то, что уже в инвентаре.
         local pending = pendingWorldFavoriteGem()
         if pending then
-            if not FS.gemStoreWaitLog or os.clock() >= FS.gemStoreWaitLog then
-                FS.gemStoreWaitLog = os.clock() + 5
-                FS.dbg("GEM_STORE", "wait: favorite gems still pending in world/bank",
-                    "pending=", tostring(pending.name),
-                    "pos=", string.format("%.1f,%.1f,%.1f", pending.pos.X, pending.pos.Y, pending.pos.Z),
-                    "ctx=", FS.dbgContext())
+            local now = os.clock()
+            if not FS.gemStorePendingSince then
+                FS.gemStorePendingSince = now
             end
-            return false
+            -- В ServerHop-режиме проход по серверу короткий: не ждём 20 сек
+            local waitLimit = hopMode and 3 or GEM_STORE_PENDING_WAIT
+            if now - FS.gemStorePendingSince < waitLimit then
+                if not FS.gemStoreWaitLog or now >= FS.gemStoreWaitLog then
+                    FS.gemStoreWaitLog = now + 5
+                    FS.dbg("GEM_STORE", "wait: favorite gems still pending in world/bank",
+                        "pending=", tostring(pending.name),
+                        "pos=", string.format("%.1f,%.1f,%.1f", pending.pos.X, pending.pos.Y, pending.pos.Z),
+                        "ctx=", FS.dbgContext())
+                end
+                return false
+            end
+            if not FS.gemStorePendingForceLogged then
+                FS.gemStorePendingForceLogged = true
+                FS.dbg("GEM_STORE", "pending wait timeout -> storing inventory gems anyway",
+                    "pending=", tostring(pending.name), "ctx=", FS.dbgContext())
+            end
+        else
+            FS.gemStorePendingSince = nil
+            FS.gemStorePendingForceLogged = nil
         end
         -- 1) есть ли постоянный избранный гем/ринг в инвентаре
         local candidates = findInventoryFavoriteGems()
@@ -7777,6 +7815,17 @@ task.spawn(function()
         saveHopHistory()
         writeHopClaim(tostring(game.JobId or ""), "")
         if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+        -- В ServerHop-режиме нет дома с Gem Cabinet — арендуем на текущем сервере,
+        -- иначе autoStoreGemsStep не сможет складывать гемы.
+        if cfg.autoStoreGems and FS.autoRentHouseStep then
+            for _ = 1, 4 do
+                if stopped or not hopMode or getgenv().__OhioFarmEpoch ~= MY_EPOCH then break end
+                local okRent, rentDone = pcall(FS.autoRentHouseStep)
+                if okRent and rentDone then break end
+                task.wait(0.4)
+            end
+            if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+        end
         print("[LeanHub] hop-цикл: обычный AutoFarm (банк/сейфы/ювелирка/кейсы/избранное/Christmas и т.д.)")
         local drainGuard = 0
         while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
