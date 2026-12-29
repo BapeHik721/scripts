@@ -7944,6 +7944,7 @@ do
         return out
     end
     FS.autoCasesState = { nextAt = 0, rr = 0, caseNextAt = {}, completed = {}, pendingKey = nil, pendingCount = 0, pendingTries = 0 }
+    FS.ownedCasesState = { nextAt = 0 }
     FS.dealerState = { nextAt = 0, fails = 0 }
     FS.airdropState = { nextThrowAt = 0, nextLootAt = 0, models = setmetatable({}, { __mode = "k" }) }
 
@@ -8077,6 +8078,103 @@ do
         FS.dbg("CASE_BUY", "auto FAILED", "case=", chosen.key, "ok=", tostring(ok),
             "bought=", tostring(bought), "extra=", tostring(extra), "ctx=", FS.dbgContext())
         return true
+    end
+
+    -- Авто-открытие кейсов, которые уже есть у игрока (state.data.ownedCases).
+    -- При включённом AutoFarm раз в 10 секунд сканируем инвентарь кейсов
+    -- (включая событийные/наградные) и открываем все, что есть, через openCase.
+    FS.openOwnedCasesStep = function()
+        if stopped or dead() then return false end
+        if not cfg.farm then return false end
+        local st = FS.ownedCasesState
+        if type(st) ~= "table" then
+            st = { nextAt = 0 }
+            FS.ownedCasesState = st
+        end
+        local now = os.clock()
+        if now < (st.nextAt or 0) then return false end
+        st.nextAt = now + 10
+
+        local function ownedTable()
+            local ok, oc = pcall(function()
+                return state.data and state.data.ownedCases
+            end)
+            if ok and type(oc) == "table" then return oc end
+            return nil
+        end
+        local owned = ownedTable()
+        if not owned then return false end
+
+        local failUntil = st.failUntil
+        if type(failUntil) ~= "table" then
+            failUntil = {}
+            st.failUntil = failUntil
+        end
+        local cases = {}
+        for key, count in pairs(owned) do
+            if type(key) == "string" and key ~= "" and (failUntil[key] or 0) <= now then
+                local n = math.floor(tonumber(count) or 0)
+                if n > 0 then
+                    cases[#cases + 1] = { key = key, count = n }
+                end
+            end
+        end
+        if #cases == 0 then return false end
+        table.sort(cases, function(a, b)
+            if a.count ~= b.count then return a.count > b.count end
+            return a.key < b.key
+        end)
+
+        local parts, total = {}, 0
+        for _, c in ipairs(cases) do
+            total += c.count
+            parts[#parts + 1] = c.key .. " x" .. tostring(c.count)
+        end
+        local summary = table.concat(parts, ", ")
+        print("[LeanHub] авто-кейсы: найдено у игрока " .. tostring(total) .. " (" .. summary .. ")")
+        FS.dbg("CASE_OPEN", "owned scan", "total=", tostring(total), "cases=", summary, "ctx=", FS.dbgContext())
+
+        local openedTotal = 0
+        for _, c in ipairs(cases) do
+            local left = c.count
+            while left > 0 and not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
+                if not cfg.farm then break end
+                local curOwned = ownedTable()
+                local current = curOwned and math.floor(tonumber(curOwned[c.key]) or 0) or 0
+                if current <= 0 then break end
+                local okOpen, opened, info = pcall(function()
+                    return Signal.InvokeServer("openCase", c.key)
+                end)
+                if okOpen and opened then
+                    -- Как в игровом CaseMenu: state.data.ownedCases уменьшаем на клиенте сами.
+                    local oc = ownedTable()
+                    if oc then
+                        oc[c.key] = math.max(math.floor(tonumber(oc[c.key]) or 0) - 1, 0)
+                    end
+                    failUntil[c.key] = nil
+                    openedTotal += 1
+                    left -= 1
+                    local skin = type(info) == "table" and info.skinName or nil
+                    local item = type(info) == "table" and info.itemName or nil
+                    print("[LeanHub] авто-кейсы: открыт " .. c.key .. (skin and (" — " .. tostring(skin)) or ""))
+                    FS.dbg("CASE_OPEN", "owned opened", "case=", c.key, "item=", tostring(item),
+                        "skin=", tostring(skin), "left=", tostring(left),
+                        "openedTotal=", tostring(openedTotal), "ctx=", FS.dbgContext())
+                    task.wait(FS.jitter(0.35, 0.25))
+                else
+                    -- Сервер отказал (например, событийный кейс больше не открывается):
+                    -- не долбим его каждые 10 секунд, повтор через 5 минут.
+                    failUntil[c.key] = os.clock() + 300
+                    warn("[LeanHub] авто-кейсы: openCase не сработал для " .. c.key
+                        .. " (res=" .. tostring(okOpen and opened or opened) .. "), повтор через 5 мин")
+                    FS.dbg("CASE_OPEN", "owned FAILED", "case=", c.key,
+                        "ok=", tostring(okOpen), "opened=", tostring(opened),
+                        "info=", tostring(info), "ctx=", FS.dbgContext())
+                    break
+                end
+            end
+        end
+        return openedTotal > 0
     end
 
     -- Авто-продажа дилеру (Black Market): sellItem по guid работает без телепорта.
@@ -8416,6 +8514,13 @@ task.spawn(function()
 
             -- 0.56: авто-покупка и открытие кейсов за $ с резервом денег
             if FS.autoCasesStep and FS.autoCasesStep() then
+                if christmasAutoTick then christmasAutoTick() end
+                did = true
+                return
+            end
+
+            -- 0.57: раз в 10 секунд сканировать и открывать кейсы, которые уже есть у игрока
+            if FS.openOwnedCasesStep and FS.openOwnedCasesStep() then
                 if christmasAutoTick then christmasAutoTick() end
                 did = true
                 return
