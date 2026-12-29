@@ -3331,6 +3331,189 @@ do
         end
         return inv.items[guid] or item
     end
+
+    -- Реворк инвентаря (v3item, новая система Backpack/ItemAction):
+    -- кнопка "Use"/"Throw" (InventoryGestures.bindItemUse) для Consumable вызывает
+    -- itemFuncs[consumableType](controller, "use", Enum.UserInputState.End, input),
+    -- а для Throwable — controller:heartbeat(...) + controller.throw(controller).
+    -- Используем тот же путь: Present открывается через openPresent(guid, stackAmmo),
+    -- Throwable бросается через parabolicBeam + controller.throw (штатный throwItem).
+    local consumableFuncs = {}
+    local consumableFuncsFolder = nil
+
+    local function getConsumableFunc(consumableType)
+        if type(consumableType) ~= "string" or consumableType == "" then return nil end
+        local cached = consumableFuncs[consumableType]
+        if cached ~= nil then
+            if cached == false then return nil end
+            return cached
+        end
+        if not consumableFuncsFolder then
+            pcall(function()
+                consumableFuncsFolder = rs.devv.client.Objects.v3item.bin.Consumable.modules.controller.modules.itemFuncs
+            end)
+        end
+        local mod = consumableFuncsFolder and consumableFuncsFolder:FindFirstChild(consumableType)
+        if not mod then
+            consumableFuncs[consumableType] = false
+            return nil
+        end
+        local ok, fn = pcall(require, mod)
+        if ok and type(fn) == "function" then
+            consumableFuncs[consumableType] = fn
+            return fn
+        end
+        consumableFuncs[consumableType] = false
+        return nil
+    end
+
+    local function activeController(guid, needBeam)
+        local item = inv.items and inv.items[guid]
+        if not item or not item.equipped then return nil end
+        local ctrl = item.controller
+        if not ctrl or ctrl.item ~= item or ctrl._itemLifecycle == nil then return nil end
+        if needBeam and not ctrl.parabolicBeam then return nil end
+        return item, ctrl
+    end
+
+    local function equipForAction(guid, needBeam)
+        local item = inv.items and inv.items[guid]
+        if not item or item.isStashed then return nil end
+        local wasEquipped = item.equipped == true
+        if not wasEquipped then
+            pcall(function() inv.setEquipped(guid) end)
+        end
+        local deadline = os.clock() + 1.6
+        while os.clock() < deadline and not stopped do
+            local it, ctrl = activeController(guid, needBeam)
+            if it then
+                if not wasEquipped then task.wait(0.12) end
+                return it, ctrl
+            end
+            if not inv.items[guid] then return nil end
+            task.wait(0.03)
+        end
+        -- прямой fallback (как в FS.equipItemDirect)
+        pcall(function() inv.unequipAll() end)
+        task.wait(0.1)
+        item = inv.items[guid]
+        if not item or item.isStashed then return nil end
+        if not item.equipped and type(item.SetEquipped) == "function" then
+            pcall(function() item:SetEquipped(true) end)
+        end
+        deadline = os.clock() + 1.2
+        while os.clock() < deadline and not stopped do
+            local it, ctrl = activeController(guid, needBeam)
+            if it then
+                task.wait(0.12)
+                return it, ctrl
+            end
+            if not inv.items[guid] then return nil end
+            task.wait(0.03)
+        end
+        return nil
+    end
+
+    function FS.useItemViaUseButton(guid)
+        local item = inv.items and inv.items[guid]
+        if not item then return false, "no item", nil end
+        if item.type ~= "Consumable" then
+            return false, "not Consumable (type=" .. tostring(item.type) .. ")", nil
+        end
+        local consumableType = item.consumableType
+        local fn = getConsumableFunc(consumableType)
+        if not fn then
+            return false, "no itemFunc for " .. tostring(consumableType), nil
+        end
+        local it, ctrl = equipForAction(guid, false)
+        if not it or not ctrl then
+            return false, "equip failed", nil
+        end
+        local beforeAmmo = tonumber(it.ammoManager and it.ammoManager.ammo) or 1
+        local ok, err = pcall(fn, ctrl, "use", Enum.UserInputState.End, nil)
+        if not ok then
+            return false, tostring(err), { consumableType = consumableType, ammoBefore = beforeAmmo }
+        end
+        return true, nil, { consumableType = consumableType, ammoBefore = beforeAmmo, equipped = true }
+    end
+
+    function FS.throwItemViaUseButton(guid, targetPos)
+        local item = inv.items and inv.items[guid]
+        if not item then return false, "no item", nil end
+        if item.type ~= "Throwable" then
+            return false, "not Throwable (type=" .. tostring(item.type) .. ")", nil
+        end
+        local ammoBefore = tonumber(item.ammoManager and item.ammoManager.ammo) or 0
+        if ammoBefore < 1 then
+            return false, "ammo=0", { ammoBefore = ammoBefore, ammoAfter = ammoBefore }
+        end
+        local char = LP.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hand = char and char:FindFirstChild("RightHand")
+        if not hrp or not hand then
+            return false, "no character/RightHand", { ammoBefore = ammoBefore, ammoAfter = ammoBefore }
+        end
+        local it, ctrl = equipForAction(guid, true)
+        if not it or not ctrl then
+            return false, "equip failed", { ammoBefore = ammoBefore, ammoAfter = ammoBefore }
+        end
+        char = LP.Character
+        hrp = char and char:FindFirstChild("HumanoidRootPart")
+        hand = char and char:FindFirstChild("RightHand")
+        if not hrp or not hand then
+            return false, "character lost", { ammoBefore = ammoBefore, ammoAfter = ammoBefore, equipped = true }
+        end
+        local origin = hand.Position
+        local target = targetPos or hrp.Position
+        if (origin - target).Magnitude < 0.05 then
+            target = target + Vector3.new(0, -0.5, 0)
+        end
+        local throwDist = tonumber(ctrl.baseItem and ctrl.baseItem.throwDist) or THROW_DIST or 40
+        if throwDist <= 0 then throwDist = 40 end
+        local info = {
+            ammoBefore = ammoBefore,
+            ammoAfter = ammoBefore,
+            origin = origin,
+            target = target,
+            throwDist = throwDist,
+            equipped = true,
+        }
+        local pb = ctrl.parabolicBeam
+        local okBeam, beamErr = pcall(function()
+            pb:SetOrigin(origin)
+            pb:SetTarget(target)
+            pb:SetDistance(throwDist)
+            pb:Step()
+        end)
+        if not okBeam then
+            return false, "parabolicBeam: " .. tostring(beamErr), info
+        end
+        local okThrow, throwErr = pcall(function()
+            ctrl.throw(ctrl)
+        end)
+        if not okThrow then
+            return false, "throw: " .. tostring(throwErr), info
+        end
+        local removed = false
+        local deadline = os.clock() + 0.8
+        while os.clock() < deadline and not stopped do
+            local cur = inv.items[guid]
+            if not cur then
+                removed = true
+                info.ammoAfter = 0
+                break
+            end
+            local a = tonumber(cur.ammoManager and cur.ammoManager.ammo)
+            if a then info.ammoAfter = a end
+            if info.ammoAfter < ammoBefore then break end
+            task.wait(0.03)
+        end
+        info.removed = removed
+        if not (removed or info.ammoAfter < ammoBefore) then
+            return false, "no ammo change", info
+        end
+        return true, nil, info
+    end
 end
 
 local function money()
@@ -3812,7 +3995,7 @@ local function ensureTNT()
     return getTntItem() ~= nil
 end
 
--- Бросок TNT по математике клиента Throwable/ParabolicBeamHandler
+-- Бросок TNT через штатный Throwable-контроллер (Use/Throw API реворкнутого инвентаря)
 local function throwTNTAt(target)
     local it = getTntItem()
     if not it then
@@ -3827,67 +4010,28 @@ local function throwTNTAt(target)
         return false
     end
 
-    local hand = LP.Character:FindFirstChild("RightHand")
-    local origin = hand and hand.Position or (r.Position + Vector3.new(0, -1, 0))
-
-    local grav = Vector3.new(0, -workspace.Gravity, 0)
-    local delta = origin - target
-    local d = math.clamp(delta.Magnitude, 0, THROW_DIST)
-    local t = d / THROW_DIST * 0.5
-    if t <= 0.01 then
-        FS.dbg("TNT", "throw aborted: distance too small", "d=", d, "ctx=", FS.dbgContext())
-        return false
+    local guid = it.guid
+    local ok, err, info = FS.throwItemViaUseButton(guid, target)
+    info = info or {}
+    local origin = info.origin
+    local throwDist = tonumber(info.throwDist) or THROW_DIST or 40
+    local d = 0
+    if origin then
+        d = math.min((origin - target).Magnitude, throwDist)
     end
+    local ammoBefore = tostring(info.ammoBefore or "?")
+    local ammoAfter = tostring(info.ammoAfter or "?")
 
-    local land = -(delta.Unit * d) + origin
-    local vel = (land - origin - grav * 0.5 * t * t) / t
-
-    local ammoBefore = "?"
-    pcall(function() ammoBefore = tostring(it.ammoManager and it.ammoManager.ammo) end)
-
-    -- экипируем TNT через инвентарь (клиентский equip + сервер) и ждём кадр
-    local eqOk = false
-    pcall(function()
-        inv.setEquipped(it.guid)
-        eqOk = true
-    end)
-    pcall(function() Signal.FireServer("equip", it.guid) end)
-    task.wait(0.1)
-
-    local used = false
-    pcall(function() used = it.ammoManager:UseAmmo(1) end)
-    if not used then
-        -- авто-фикс: кэш патронов мог рассинхронизироваться — просим сервер переслать инвентарь
-        FS.dbg("TNT", "UseAmmo failed, refreshing inventory", "guid=", tostring(it.guid),
-            "ammoBefore=", ammoBefore, "ctx=", FS.dbgContext())
-        pcall(function() Signal.FireServer("updateInventory") end)
-        task.wait(0.35)
-        local it2 = getTntItem()
-        if it2 then
-            it = it2
-            pcall(function() used = it.ammoManager:UseAmmo(1) end)
-            FS.dbg("TNT", "after inventory refresh", "found=", tostring(it.name),
-                "ammo=", tostring(it.ammoManager and it.ammoManager.ammo), "used=", tostring(used))
-        end
-    end
-
-    local ok = false
-    if used then
-        ok = pcall(function()
-            Signal.FireServer("throwItem", it.guid, vel, land)
-        end)
-    end
-    local ammoAfter = "?"
-    pcall(function() ammoAfter = tostring(it.ammoManager and it.ammoManager.ammo) end)
-    FS.dbg("TNT", "throw", "ok=", tostring(ok), "used=", tostring(used), "guid=", tostring(it.guid),
-        "ammo=", ammoBefore .. "->" .. ammoAfter, "eq=", tostring(eqOk),
-        "d=", string.format("%.1f", d), "origin=", string.format("%.1f,%.1f,%.1f", origin.X, origin.Y, origin.Z),
+    FS.dbg("TNT", "throw", "ok=", tostring(ok), "used=", tostring(ok), "guid=", tostring(guid),
+        "ammo=", ammoBefore .. "->" .. ammoAfter, "eq=", tostring(info.equipped == true),
+        "d=", string.format("%.1f", d),
+        "origin=", origin and string.format("%.1f,%.1f,%.1f", origin.X, origin.Y, origin.Z) or "?",
         "target=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
-        "ctx=", FS.dbgContext())
+        "err=", tostring(err), "ctx=", FS.dbgContext())
     if ok then
         print(string.format("[LeanHub] TNT брошен (d=%.0f), money=%d", d, money()))
     else
-        print(string.format("[LeanHub] TNT НЕ брошен (d=%.0f, used=%s)", d, tostring(used)))
+        print(string.format("[LeanHub] TNT НЕ брошен (d=%.0f, err=%s)", d, tostring(err)))
     end
     task.wait(FS.jitter(0.32, 0.2))
     return ok
@@ -6381,53 +6525,75 @@ local function isAutoOpenConsumable(it)
 end
 
 local function useOneComponentBox()
-    local guid, itemName
-    for _, it in pairs(inv.items) do
-        if isAutoOpenConsumable(it) then
-            guid = it.guid
-            itemName = it.name
-            break
+    local cd = FS.boxOpenCooldown
+    if type(cd) ~= "table" then
+        cd = {}
+        FS.boxOpenCooldown = cd
+    end
+    local now = os.clock()
+    local guid, itemName, ammoBefore
+    for g, it in pairs(inv.items) do
+        if isAutoOpenConsumable(it) and not it.isStashed and (cd[g] or 0) <= now then
+            local ammo = 1
+            pcall(function()
+                ammo = tonumber(it.ammoManager and it.ammoManager.ammo) or 1
+            end)
+            if ammo > 0 then
+                guid = g
+                itemName = it.name
+                ammoBefore = ammo
+                break
+            end
         end
     end
     if not guid then return false end
 
-    -- экипируем в руку: без этого сервер не засчитает использование
-    pcall(function()
-        inv.setEquipped(guid)
-    end)
-    task.wait(FS.jitter(0.6, 0.25))
-
-    -- ЛКМ по центру экрана: CAS itemLMB (End) дёргает игровой itemFunc Component Box
-    pcall(function()
-        local VIM = game:GetService("VirtualInputManager")
-        local cam = workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-        local x, y = vp.X / 2, vp.Y / 2
-        VIM:SendMouseButtonEvent(x, y, 0, true, game, 1)
-        task.wait(FS.jitter(0.08, 0.05))
-        VIM:SendMouseButtonEvent(x, y, 0, false, game, 1)
-    end)
-    task.wait(FS.jitter(0.6, 0.25))
-
-    -- если клик не дошёл (окно не в фокусе) — сервер уже видит экипировку, добьём прямым вызовом
-    if inv.items[guid] then
-        pcall(function()
-            Signal.FireServer("useConsumable", guid)
-        end)
-        task.wait(0.25)
-        pcall(function()
-            Signal.FireServer("removeItem", guid)
-        end)
-        pcall(function()
-            inv.remove(guid)
-        end)
-        pcall(function()
-            inv.unequipAll()
-        end)
+    -- Реворк инвентаря: кнопка Use в Backpack вызывает Consumable itemFunc
+    -- (Present -> openPresent(guid, stackAmmo)). Никаких ЛКМ/старых removeItem-хаков.
+    local toastAtBefore = FS.lastToastAt or 0
+    local ok, err, info = FS.useItemViaUseButton(guid)
+    if not ok then
+        cd[guid] = os.clock() + 1.2
+        print("[LeanHub] авто-открытие: не удалось использовать " .. tostring(itemName) .. ": " .. tostring(err))
+        FS.dbg("BOX_OPEN", "use failed", "item=", tostring(itemName), "guid=", tostring(guid),
+            "err=", tostring(err), "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+        return true
     end
-    print("[LeanHub] авто-открытие: " .. tostring(itemName or "Component Box") .. " использован (ЛКМ)")
-    FS.dbg("BOX_OPEN", "used", "item=", tostring(itemName or "Component Box"), "guid=", tostring(guid),
-        "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+
+    -- Present открывает стак через openPresent: ждём, пока сервер уменьшит ammo
+    -- или уберёт предмет (Component Box удаляется локально сразу).
+    local changed = false
+    local ammoAfter = ammoBefore
+    local deadline = os.clock() + 1.2
+    while os.clock() < deadline and not stopped do
+        local cur = inv.items[guid]
+        if not cur then
+            changed = true
+            ammoAfter = 0
+            break
+        end
+        ammoAfter = tonumber(cur.ammoManager and cur.ammoManager.ammo) or ammoAfter
+        if ammoAfter < ammoBefore then
+            changed = true
+            break
+        end
+        task.wait(0.04)
+    end
+
+    if changed then
+        cd[guid] = nil
+        local stackNote = ammoBefore > 1 and (" (стак " .. tostring(ammoBefore) .. "->" .. tostring(ammoAfter) .. ")") or ""
+        print("[LeanHub] авто-открытие: " .. tostring(itemName) .. " использован" .. stackNote)
+        FS.dbg("BOX_OPEN", "used", "item=", tostring(itemName), "guid=", tostring(guid),
+            "ammo=", tostring(ammoBefore) .. "->" .. tostring(ammoAfter), "via=", "UseAPI",
+            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+    else
+        cd[guid] = os.clock() + 1.5
+        local toast = ((FS.lastToastAt or 0) > toastAtBefore) and tostring(FS.lastToastText or "") or ""
+        FS.dbg("BOX_OPEN", "no effect", "item=", tostring(itemName), "guid=", tostring(guid),
+            "ammo=", tostring(ammoBefore) .. "->" .. tostring(ammoAfter),
+            "toast=", toast, "ctx=", FS.dbgContext())
+    end
     return true
 end
 
@@ -7044,10 +7210,7 @@ do
                     local throwAt = os.clock()
                     local okThrow = throwTNTAt(cur.pos)
                     if okThrow then
-                        if tnt.ammoManager and (tonumber(tnt.ammoManager.ammo) or 0) <= 0 then
-                            pcall(function() Signal.FireServer("removeItem", tnt.guid) end)
-                            pcall(function() inv.remove(tnt.guid) end)
-                        end
+                        -- при последнем патроне штатный контроллер сам шлёт removeItem и чистит инвентарь
                         print(string.format("[LeanHub] ювелирка: TNT в rubbles (%d)", attempts))
                     else
                         print("[LeanHub] ювелирка: не удалось бросить TNT в rubbles")
@@ -8112,7 +8275,8 @@ do
         if now >= (st.nextThrowAt or 0) then
             local guid, item
             for g, it in pairs(inv.items or {}) do
-                if it and (it.name == "Airdrop Marker" or it.name == "Santa Signal")
+                if it and not it.isStashed
+                    and (it.name == "Airdrop Marker" or it.name == "Santa Signal")
                     and it.ammoManager and (tonumber(it.ammoManager.ammo) or 0) > 0 then
                     guid, item = g, it
                     break
@@ -8122,56 +8286,28 @@ do
                 local char = LP.Character
                 local hrp = char and char:FindFirstChild("HumanoidRootPart")
                 if hrp then
-                    local rightHand = char:FindFirstChild("RightHand")
-                    local origin = (rightHand and rightHand.Position) or (hrp.Position + Vector3.new(0, 1, 0))
                     local look = hrp.CFrame.LookVector
                     local flat = Vector3.new(look.X, 0, look.Z)
                     if flat.Magnitude > 0.05 then flat = flat.Unit else flat = Vector3.new(0, 0, 1) end
                     local target = hrp.Position + flat * 2.5 + Vector3.new(0, -2.8, 0)
-                    local throwDist = math.max(5, tonumber(item.throwDist) or 40)
-                    local grav = Vector3.new(0, -workspace.Gravity, 0)
-                    local delta = origin - target
-                    local d = math.clamp(delta.Magnitude, 0.5, throwDist)
-                    local t = math.max(0.02, d / throwDist * 0.5)
-                    local land = -(delta.Unit * d) + origin
-                    local vel = (land - origin - grav * 0.5 * t * t) / t
-                    local ammoBefore = tonumber(item.ammoManager.ammo) or 0
-                    pcall(function() inv.setEquipped(guid) end)
-                    pcall(function() Signal.FireServer("equip", guid) end)
-                    task.wait(0.15)
-                    local okUse, useRes = pcall(function() return item.ammoManager:UseAmmo(1) end)
-                    local ammoNow = tonumber(item.ammoManager and item.ammoManager.ammo) or 0
-                    local used = okUse and (useRes == true or ammoNow < ammoBefore)
-                    if not used then
-                        pcall(function() Signal.FireServer("updateInventory") end)
-                        task.wait(0.3)
-                        local it2 = inv.items[guid]
-                        if it2 and it2.ammoManager and (tonumber(it2.ammoManager.ammo) or 0) > 0 then
-                            item = it2
-                            ammoBefore = tonumber(item.ammoManager.ammo) or 0
-                            local ok2, res2 = pcall(function() return item.ammoManager:UseAmmo(1) end)
-                            ammoNow = tonumber(item.ammoManager and item.ammoManager.ammo) or 0
-                            used = ok2 and (res2 == true or ammoNow < ammoBefore)
-                        end
-                    end
-                    if used then
-                        local okThrow = pcall(function() Signal.FireServer("throwItem", guid, vel, land) end)
-                        task.wait(0.3)
-                        local afterAmmo = tonumber(item.ammoManager and item.ammoManager.ammo) or ammoNow
+                    -- Use/Throw API реворкнутого инвентаря: parabolicBeam + controller.throw
+                    local okThrow, throwErr, info = FS.throwItemViaUseButton(guid, target)
+                    info = info or {}
+                    local origin = info.origin
+                    local d = (info.origin and info.target) and (info.origin - info.target).Magnitude or 0
+                    if d > 0 and info.throwDist then d = math.min(d, info.throwDist) end
+                    if okThrow then
                         FS.dbg("AIRDROP", "throw", "item=", item.name, "guid=", guid,
                             "ok=", tostring(okThrow),
-                            "ammo=", tostring(ammoBefore) .. "->" .. tostring(ammoNow) .. "->" .. tostring(afterAmmo),
+                            "ammo=", tostring(info.ammoBefore) .. "->" .. tostring(info.ammoAfter),
                             "d=", string.format("%.1f", d),
-                            "origin=", string.format("%.1f,%.1f,%.1f", origin.X, origin.Y, origin.Z),
-                            "land=", string.format("%.1f,%.1f,%.1f", land.X, land.Y, land.Z),
+                            "origin=", origin and string.format("%.1f,%.1f,%.1f", origin.X, origin.Y, origin.Z) or "?",
+                            "land=", string.format("%.1f,%.1f,%.1f", target.X, target.Y, target.Z),
                             "ctx=", FS.dbgContext())
-                        if afterAmmo <= 0 then
-                            pcall(function() Signal.FireServer("removeItem", guid) end)
-                            pcall(function() inv.remove(guid) end)
-                        end
                     else
-                        FS.dbg("AIRDROP", "UseAmmo failed", "item=", item.name, "guid=", guid,
-                            "ammo=", tostring(ammoBefore), "ctx=", FS.dbgContext())
+                        FS.dbg("AIRDROP", "throw failed", "item=", item.name, "guid=", guid,
+                            "err=", tostring(throwErr),
+                            "ammo=", tostring(info.ammoBefore), "ctx=", FS.dbgContext())
                     end
                 end
                 st.nextThrowAt = os.clock() + 1.0
