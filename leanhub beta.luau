@@ -1081,6 +1081,14 @@ else
     Fluent = makeRayfieldFluent()
 end
 
+-- makeRayfieldFluent() тянет UI-библиотеку через HttpGet и может надолго
+-- приостановить загрузку. Если за это время успел стартовать новый экземпляр
+-- скрипта (эпоха сменилась), старый обязан выйти сейчас, иначе он перезапишет
+-- общий FS (включая FS.staffHop/staffHopEpoch) и сломает ServerHop у нового.
+if getgenv().__OhioFarmEpoch ~= MY_EPOCH then
+    return
+end
+
 local Window = Fluent:CreateWindow({
     Title = "LeanHub",
     TabWidth = 150,
@@ -5777,15 +5785,27 @@ Content Creator|2406878288|xXYORUXx07
             "ctx=", FS.dbgContext())
 
         if useHop then
+            -- Берём только staffHop, принадлежащий ЭТОМУ экземпляру (эпохе):
+            -- после двойного релоада в FS мог остаться старый closure с чужим
+            -- MY_EPOCH, у которого isAlive() == false и который молча возвращал
+            -- true («хоп будто бы прошёл») без реального телепорта.
+            local hopFn = nil
             local waitFn = os.clock() + 2
-            while type(FS.staffHop) ~= "function" and not stopped and os.clock() < waitFn do
+            while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH and os.clock() < waitFn do
+                if type(FS.staffHop) == "function" and FS.staffHopEpoch == MY_EPOCH then
+                    hopFn = FS.staffHop
+                    break
+                end
                 task.wait(0.05)
             end
             local okHop, hopRes = false, false
-            if type(FS.staffHop) == "function" then
-                okHop, hopRes = pcall(FS.staffHop, plr, info.role)
+            if hopFn then
+                okHop, hopRes = pcall(hopFn, plr, info.role)
             end
             if okHop and hopRes == true then
+                return
+            end
+            if stopped or getgenv().__OhioFarmEpoch ~= MY_EPOCH then
                 return
             end
             warn("[LeanHub] STAFF: serverhop не сработал — выхожу из игры")
@@ -12590,6 +12610,7 @@ end
 ---------------------------------------------------------------------------
 do
     task.spawn(function()
+        if getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
         local REG_PREFIX = "ohio_bot_"
         local REG_SUFFIX = ".json"
         local REG_HEARTBEAT = 4
@@ -13012,15 +13033,17 @@ do
             dbgLog("hop failed after retries -> stay job=" .. cur)
         end
 
+        if getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
         -- ServerHop при встрече со стаффом (галочка «ServerHop вместо выхода»).
         -- Возвращает true, если телепорт запущен/состоялся; false — если уйти не вышло.
+        FS.staffHopEpoch = MY_EPOCH
         FS.staffHop = function(staffPlr, staffRole)
             local autoFarm = cfg.farm == true
             local waitUntil = nowClock() + 5
             while hopping and isAlive() and nowClock() < waitUntil do
                 task.wait(0.1)
             end
-            if not isAlive() then return true end
+            if not isAlive() then return false, "stale" end
             if hopping then return false end
             hopping = true
             local myJob = tostring(game.JobId or "")
