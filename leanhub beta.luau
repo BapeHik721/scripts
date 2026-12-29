@@ -5293,8 +5293,28 @@ function FS.kickAlertContent(message, reason)
     return content, isBan
 end
 
+function FS.isTeleportFailureMessage(message)
+    local low = string.lower(tostring(message or ""))
+    if low == "" then return false end
+    if low:find("teleport failed", 1, true) then return true end
+    if low:find("teleportation failed", 1, true) then return true end
+    if low:find("failed to teleport", 1, true) then return true end
+    if low:find("teleport error", 1, true) then return true end
+    if low:find("unknown exception", 1, true) and low:find("teleport", 1, true) then return true end
+    return false
+end
+
 function FS.sendKickAlert(message, reason)
     if FS.suppressKickAlert then return false end
+    -- Ошибка телепорта (например, "Teleport Failed: Unknown exception.") —
+    -- это не кик/бан аккаунта, не шлём ложный алерт.
+    if FS.isTeleportFailureMessage(message) then
+        if FS.dbg then
+            pcall(FS.dbg, "KICK", "ignored teleport failure alert",
+                "message=", tostring(message), "reason=", tostring(reason))
+        end
+        return false
+    end
     local now = os.clock()
     if FS.kickAlertSent and now - (FS.kickAlertAt or 0) < 10 then return false end
     FS.kickAlertSent = true
@@ -5355,6 +5375,15 @@ do
         connError = GuiSvc.ErrorMessageChanged:Connect(function()
             local ok, err = pcall(function() return GuiSvc:GetErrorMessage() end)
             if ok and type(err) == "string" and err ~= "" then
+                if FS.isTeleportFailureMessage(err) then
+                    -- Не считаем ошибку телепорта киком и не оставляем её в pending
+                    FS.kickPendingMessage = ""
+                    FS.kickPendingAt = 0
+                    if FS.dbg then
+                        pcall(FS.dbg, "KICK", "ignored teleport failure ErrorMessage", "message=", err)
+                    end
+                    return
+                end
                 FS.kickPendingMessage = err
                 FS.kickPendingAt = os.clock()
                 FS.sendKickAlert(err, "ErrorMessage")
@@ -5373,8 +5402,10 @@ do
                 pending = ""
             end
             local msg = pending ~= "" and pending or err
-            if reasonName == "CreatorKick" or reasonName == "PlatformKick" or msg ~= "" then
-                FS.sendKickAlert(msg, reasonName)
+            if not FS.isTeleportFailureMessage(msg) then
+                if reasonName == "CreatorKick" or reasonName == "PlatformKick" or msg ~= "" then
+                    FS.sendKickAlert(msg, reasonName)
+                end
             end
         end)
     end)
