@@ -5860,7 +5860,9 @@ Content Creator|2406878288|xXYORUXx07
             -- MY_EPOCH, у которого isAlive() == false и который молча возвращал
             -- true («хоп будто бы прошёл») без реального телепорта.
             local hopFn = nil
-            local waitFn = os.clock() + 2
+            -- Ждём инициализацию реестра/FS.staffHop (при телепорте стафф может
+            -- обнаружиться ещё до прогрузки персонажа, когда скрипт только стартовал).
+            local waitFn = os.clock() + 30
             while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH and os.clock() < waitFn do
                 if type(FS.staffHop) == "function" and FS.staffHopEpoch == MY_EPOCH then
                     hopFn = FS.staffHop
@@ -9637,6 +9639,9 @@ local function buildHopCopyText()
     }
     return table.concat(lines, "\n")
 end
+-- Используется queueReload/FS.staffHop, чтобы в ServerHop-режиме после
+-- staff-hop/коллизии на новом сервере снова стартовал ServerHop с тем же конфигом.
+FS.buildHopLoader = buildHopCopyText
 
 Tabs.ServerHop:AddButton({
     Title = "Скопировать настройки",
@@ -13045,6 +13050,17 @@ do
         end
 
         local function queueReload(autoFarm)
+            -- В ServerHop-режиме сохраняем __OhioServerHopConfig, иначе после
+            -- staff-hop/коллизии аккаунт запустится как обычный AutoFarm.
+            if hopMode and type(FS.buildHopLoader) == "function" then
+                local okB, hopText = pcall(FS.buildHopLoader)
+                if okB and type(hopText) == "string" and hopText ~= "" then
+                    clearTeleportQueue()
+                    if queueLoadstringOnTeleport(hopText) then
+                        return true
+                    end
+                end
+            end
             local url = resolveReloadUrl()
             local head = "getgenv().LeanHubAutoFarm = true\n"
             if autoFarm == false then
@@ -13246,6 +13262,13 @@ do
             if not isAlive() then return false, "stale" end
             if hopping then return false end
             hopping = true
+            -- Если стафф попался в момент загрузки/телепорта — дожидаемся,
+            -- пока игра прогрузится, прежде чем звать TeleportToPlaceInstance.
+            local loadDeadline = nowClock() + 20
+            while isAlive() and not game:IsLoaded() and nowClock() < loadDeadline do
+                task.wait(0.25)
+            end
+            if not isAlive() then hopping = false; return false, "stale" end
             local myJob = tostring(game.JobId or "")
             local regActive = isActiveConfig()
             if regActive then writeReg("", "", "staffhop") end
