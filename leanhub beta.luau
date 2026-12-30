@@ -222,6 +222,10 @@ local EN = {
     ["Имена из «can't pick up any more» и недостижимые экземпляры"] = "Names from \"can't pick up any more\" and unreachable instances",
     ["Разные серверы (реестр)"] = "Separate servers (registry)",
     ["Клиенты LeanHub записывают свой сервер в общий реестр workspace и автоматически уходят на свободный сервер, если оказались на одном сервере с другим клиентом"] = "LeanHub clients record their server in the shared workspace registry and automatically hop to a free server if they land on the same server as another client",
+    ["Не фармить, если аккаунты фермы в друзьях"] = "Don't farm if farm accounts are friends",
+    ["Проверяет друзей (GetFriendsAsync). Если другой аккаунт LeanHub у тебя в друзьях — AutoFarm/ServerHop останавливается и пишется предупреждение в лог, пока дружбу не удалят в Roblox"] = "Checks friends (GetFriendsAsync). If another LeanHub account is your friend, AutoFarm/ServerHop pauses and logs a warning until you unfriend them in Roblox",
+    ["Проверить друзей фермы"] = "Check farm friends",
+    ["Проверить, есть ли среди друзей другие аккаунты LeanHub (результат в логе и уведомлении)"] = "Check whether other LeanHub accounts are among your friends (result in log and notification)",
 
     -- Телепорты
     ["Один клик — и ты у банка, ювелирки или дома (через центральный телепорт)."] = "One click and you are at the bank, jewelry store or home (via the central teleport).",
@@ -1142,6 +1146,7 @@ local cfg = {
 
     farm = false,       -- ГЛАВНЫЙ выключатель автофарма
     separateServers = false, -- разводить клиенты LeanHub по разным серверам через общий реестр workspace (включается в настройках)
+    blockFarmOnFriends = true, -- не фармить, если аккаунт в друзьях с другими аккаунтами фермы (проверка GetFriendsAsync)
     farmBank = true,    -- цикл 1: банк
     farmJewelry = true, -- цикл: ювелирка (rubbles TNT + любимые гемы из витрин)
     farmSafe = true,    -- цикл 2: сейфы и сундуки
@@ -1275,6 +1280,9 @@ do
         return ok and s or ("<" .. t .. ">")
     end
 
+    local RECENT_LOG_LIMIT = 400
+    if type(FS.recentLogs) ~= "table" then FS.recentLogs = {} end
+
     function FS.dbg(tag, ...)
         local parts = {}
         local n = select("#", ...)
@@ -1284,7 +1292,34 @@ do
         local line = string.format("[%s] [%s] [%s] [%s] %s\n",
             os.date("%Y-%m-%d %H:%M:%S"), accountTag, jobTag, tostring(tag or "INFO"), table.concat(parts, " "))
         pcall(function() appendfile(DEBUG_LOG_FILE, line) end)
+        local buf = FS.recentLogs
+        if type(buf) ~= "table" then
+            buf = {}
+            FS.recentLogs = buf
+        end
+        buf[#buf + 1] = string.sub(line, 1, -2)
+        if #buf > RECENT_LOG_LIMIT then
+            table.remove(buf, 1)
+        end
         return line
+    end
+
+    -- Дамп последних строк лога в ohio_debug.log (для разбора банов/киков).
+    -- Пишем напрямую в файл, без FS.dbg, чтобы не зациклиться.
+    function FS.dumpRecentLogs(reason)
+        local buf = FS.recentLogs
+        if type(buf) ~= "table" or #buf == 0 then return end
+        local out = {
+            string.format("[%s] [%s] [%s] [DUMP] === recent_logs reason=%s count=%d ===\n",
+                os.date("%Y-%m-%d %H:%M:%S"), accountTag, jobTag, tostring(reason or ""), #buf),
+        }
+        for _, ln in ipairs(buf) do
+            out[#out + 1] = ln
+            out[#out + 1] = "\n"
+        end
+        out[#out + 1] = string.format("[%s] [%s] [%s] [DUMP] === end recent_logs ===\n",
+            os.date("%Y-%m-%d %H:%M:%S"), accountTag, jobTag)
+        pcall(function() appendfile(DEBUG_LOG_FILE, table.concat(out)) end)
     end
 
     function FS.dbgMoney()
@@ -1343,6 +1378,32 @@ do
         "place=" .. tostring(game.PlaceId),
         "job=" .. tostring(game.JobId),
         "ctx=" .. FS.dbgContext())
+
+    -- Перехват системных сообщений Roblox (модерация/кик/дисконнект/античит),
+    -- чтобы в логе остался полный текст, даже если игра не показала его в GUI.
+    if FS.logMsgConn ~= nil then
+        pcall(function() FS.logMsgConn:Disconnect() end)
+        FS.logMsgConn = nil
+    end
+    pcall(function()
+        local LogService = game:GetService("LogService")
+        local lastMsg, lastAt = nil, 0
+        FS.logMsgConn = LogService.MessageOut:Connect(function(message, messageType)
+            local s = tostring(message or "")
+            if s == "" then return end
+            local low = string.lower(s)
+            if low:find("ban", 1, true) or low:find("kick", 1, true)
+                or low:find("moderat", 1, true) or low:find("disconnect", 1, true)
+                or low:find("exploit", 1, true) or low:find("cheat", 1, true)
+                or low:find("not authorized", 1, true) then
+                local now = os.clock()
+                if s == lastMsg and now - (lastAt or 0) < 3 then return end
+                lastMsg, lastAt = s, now
+                pcall(FS.dbg, "ROBLOX", "MessageOut", "type=", tostring(messageType),
+                    "raw=", string.format("%q", s))
+            end
+        end)
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -1820,6 +1881,7 @@ local function applyHopConfig(t)
     if t.storeGems ~= nil then cfg.autoStoreGems = t.storeGems == true end
     if t.airdrop ~= nil then cfg.autoAirdrop = t.airdrop == true end
     if t.sellDealer ~= nil then cfg.autoSellDealer = t.sellDealer == true end
+    if t.blockFarmOnFriends ~= nil then cfg.blockFarmOnFriends = t.blockFarmOnFriends == true end
     if t.autoCases ~= nil then cfg.autoCases = t.autoCases == true end
     if t.autoCasesReserve ~= nil then
         cfg.autoCasesReserve = tonumber(t.autoCasesReserve) or cfg.autoCasesReserve
@@ -2026,6 +2088,282 @@ do
         pcall(function()
             if antiAfkConn then antiAfkConn:Disconnect() end
         end)
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Защита от дружбы между аккаунтами фермы.
+-- Скрипт никогда не добавляет в друзья. Через executor нельзя авторизованно
+-- вызвать web-API Roblox и удалить друзей, поэтому:
+--   1) собираем ID всех аккаунтов, на которых запускался LeanHub
+--      (ohio_account_<id>.json и ohio_bot_<id>.json в workspace);
+--   2) через GetFriendsAsync проверяем, не в друзьях ли они у текущего аккаунта;
+--   3) если дружба есть и включён блок — останавливаем AutoFarm/ServerHop
+--      и пишем подробности в debug-лог, пока друзей не удалят вручную.
+-- Проверка повторяется периодически (пока заблокировано — чаще), чтобы
+-- разблокироваться автоматически после удаления друзей.
+---------------------------------------------------------------------------
+do
+    local ACCOUNT_PREFIX = "ohio_account_"
+    local ACCOUNT_SUFFIX = ".json"
+    local BOT_PREFIX = "ohio_bot_"
+    local BOT_SUFFIX = ".json"
+    local HttpService = game:GetService("HttpService")
+    local myId = tostring(LP.UserId)
+    local myName = tostring(LP.Name or "")
+
+    local function readJsonFile(base)
+        local ok, txt = pcall(readfile, base)
+        if not ok or type(txt) ~= "string" or txt == "" then return nil end
+        local ok2, d = pcall(function() return HttpService:JSONDecode(txt) end)
+        if ok2 and type(d) == "table" then return d end
+        return nil
+    end
+
+    local function writeMyAccountFile()
+        pcall(function()
+            writefile(ACCOUNT_PREFIX .. myId .. ACCOUNT_SUFFIX, HttpService:JSONEncode({
+                userId = tonumber(LP.UserId) or 0,
+                name = myName,
+                updatedAt = os.time(),
+            }))
+        end)
+    end
+    writeMyAccountFile()
+
+    local function collectKnownAccounts()
+        local known, count = {}, 0
+        local okList, files = pcall(listfiles, "")
+        if okList and type(files) == "table" then
+            local seen = {}
+            for _, entry in ipairs(files) do
+                local base = tostring(entry):match("([^/\\]+)$") or tostring(entry)
+                if not seen[base] then
+                    seen[base] = true
+                    local isAcc = base:sub(1, #ACCOUNT_PREFIX) == ACCOUNT_PREFIX
+                        and base:sub(-#ACCOUNT_SUFFIX) == ACCOUNT_SUFFIX
+                    local isBot = base:sub(1, #BOT_PREFIX) == BOT_PREFIX
+                        and base:sub(-#BOT_SUFFIX) == BOT_SUFFIX
+                    if isAcc or isBot then
+                        local d = readJsonFile(base)
+                        if d then
+                            local uid = tostring(tonumber(d.userId) or "")
+                            if uid == "" then
+                                local startIdx = isAcc and (#ACCOUNT_PREFIX + 1) or (#BOT_PREFIX + 1)
+                                local suffixLen = isAcc and #ACCOUNT_SUFFIX or #BOT_SUFFIX
+                                uid = tostring(tonumber(base:sub(startIdx, #base - suffixLen)) or "")
+                            end
+                            if uid ~= "" and uid ~= myId and not known[uid] then
+                                known[uid] = tostring(d.name or uid)
+                                count += 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return known, count
+    end
+
+    local function sendFriendBlockedWebhook(mutual)
+        local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
+        if url == "" or url:find("YOUR-BOT-HOST", 1, true) then return end
+        local msg = string.format(
+            "⛔ LeanHub: фарм остановлен — аккаунт %s в друзьях с аккаунтами фермы: %s. Удали друзей в Roblox.",
+            myName, table.concat(mutual, ", "))
+        local body
+        local okBody, enc = pcall(function()
+            if url:find("/api/webhooks/", 1, true) and type(FS.discordWebhookPayload) == "function" then
+                return HttpService:JSONEncode(FS.discordWebhookPayload(msg, false, 0xE74C3C))
+            end
+            local payload = { content = msg }
+            if type(cfg.notifySecret) == "string" and cfg.notifySecret ~= "" then
+                payload.secret = cfg.notifySecret
+            end
+            return HttpService:JSONEncode(payload)
+        end)
+        if okBody then body = enc else return end
+        task.spawn(function()
+            pcall(function()
+                local reqFn = request or http_request
+                if type(reqFn) == "function" then
+                    reqFn({
+                        Url = url, Method = "POST",
+                        Headers = { ["Content-Type"] = "application/json" },
+                        Body = body,
+                    })
+                else
+                    HttpService:PostAsync(url, body, Enum.HttpContentType.ApplicationJson)
+                end
+            end)
+        end)
+    end
+
+    function FS.refreshFarmFriends(reason)
+        if FS.friendCheckRunning then return false end
+        FS.friendCheckRunning = true
+        local okRun, runErr = pcall(function()
+            local known, knownCount = collectKnownAccounts()
+            if FS.dbg then
+                pcall(FS.dbg, "FRIENDS", "check start", "reason=", tostring(reason or ""),
+                    "knownAccounts=", tostring(knownCount))
+            end
+            local PlayersSvc = game:GetService("Players")
+            local okF, page = pcall(function() return PlayersSvc:GetFriendsAsync(LP.UserId) end)
+            if not okF or not page then
+                okF, page = pcall(function() return LP:GetFriendsAsync() end)
+            end
+            if not okF or not page then
+                FS.friendsCheckError = tostring(page)
+                if FS.dbg then
+                    pcall(FS.dbg, "FRIENDS", "check unavailable", "err=", tostring(page))
+                end
+                return
+            end
+            local friends = {}
+            local pages = 0
+            while page and pages < 100 do
+                pages += 1
+                local okP, items = pcall(function() return page:GetCurrentPage() end)
+                if not okP or type(items) ~= "table" then break end
+                for _, item in ipairs(items) do
+                    local uid = item and (item.Id or item.UserId)
+                    if uid then
+                        friends[tostring(uid)] = tostring(item.Username or item.DisplayName or uid)
+                    end
+                end
+                local finished = true
+                pcall(function() finished = page.IsFinished end)
+                if finished then break end
+                local okN = pcall(function() page:AdvanceToNextPageAsync() end)
+                if not okN then break end
+                task.wait(0.1)
+            end
+
+            local totalFriends = 0
+            for _ in pairs(friends) do totalFriends += 1 end
+            local mutual = {}
+            for uid, name in pairs(friends) do
+                if known[uid] then
+                    mutual[#mutual + 1] = name .. "(" .. uid .. ")"
+                end
+            end
+            table.sort(mutual)
+            FS.friendMutual = mutual
+            FS.friendsTotal = totalFriends
+            FS.friendsCheckError = nil
+            local guardOn = cfg.blockFarmOnFriends ~= false
+            local wasBlocked = FS.friendsBlocked == true
+            if #mutual > 0 then
+                local mutualStr = table.concat(mutual, ", ")
+                local msg = "[LeanHub] ВНИМАНИЕ: аккаунт в друзьях с другими аккаунтами фермы: "
+                    .. mutualStr .. ". Удали их из друзей вручную в Roblox (Friends -> Remove Friend)."
+                warn(msg)
+                print(msg)
+                if FS.dbg then
+                    pcall(FS.dbg, "FRIENDS", "WARNING mutual farm friends",
+                        "count=", tostring(#mutual), "friends=", mutualStr,
+                        "friendsTotal=", tostring(totalFriends), "knownAccounts=", tostring(knownCount),
+                        "guard=", tostring(guardOn))
+                end
+                if guardOn then
+                    FS.friendsBlocked = true
+                    if not wasBlocked then
+                        if FS.dbg then
+                            pcall(FS.dbg, "FRIENDS", "FARM BLOCKED BY FRIENDS",
+                                "reason=", tostring(reason or ""), "friends=", mutualStr,
+                                "farm=", tostring(cfg.farm), "hopMode=", tostring(hopMode))
+                        end
+                        if not hopMode and cfg.farm == true then
+                            cfg.farm = false
+                            local fm = Options and Options.FarmMaster
+                            if fm and fm.SetValue then
+                                task.spawn(function()
+                                    pcall(function() fm:SetValue(false) end)
+                                end)
+                            end
+                        end
+                        pcall(function()
+                            Fluent:Notify({
+                                Title = "LeanHub: друзья фермы",
+                                Content = L(
+                                    "Фарм остановлен: аккаунт в друзьях с " .. mutualStr .. ". Удали друзей в Roblox.",
+                                    "Farm paused: account is friends with " .. mutualStr .. ". Unfriend them in Roblox."
+                                ),
+                                Duration = 8,
+                            })
+                        end)
+                        task.spawn(sendFriendBlockedWebhook, mutual)
+                    end
+                else
+                    FS.friendsBlocked = false
+                end
+            else
+                if FS.dbg then
+                    pcall(FS.dbg, "FRIENDS", "ok: no mutual farm friends",
+                        "friendsTotal=", tostring(totalFriends), "knownAccounts=", tostring(knownCount),
+                        "guard=", tostring(guardOn))
+                end
+                if wasBlocked then
+                    FS.friendsBlocked = false
+                    if FS.dbg then
+                        pcall(FS.dbg, "FRIENDS", "FARM UNBLOCKED", "reason=", tostring(reason or ""))
+                    end
+                    pcall(function()
+                        Fluent:Notify({
+                            Title = "LeanHub: друзья фермы",
+                            Content = L(
+                                "Среди друзей больше нет аккаунтов фермы — можно снова включать AutoFarm.",
+                                "No farm accounts left in friends — you can enable AutoFarm again."
+                            ),
+                            Duration = 6,
+                        })
+                    end)
+                elseif FS.friendsBlocked and not guardOn then
+                    FS.friendsBlocked = false
+                end
+            end
+        end)
+        if not okRun then
+            if FS.dbg then
+                pcall(FS.dbg, "FRIENDS", "check error",
+                    "reason=", tostring(reason or ""), "err=", tostring(runErr))
+            end
+        end
+        FS.friendCheckDone = true
+        FS.friendCheckRunning = false
+        return true
+    end
+
+    function FS.isFarmBlockedByFriends()
+        return cfg.blockFarmOnFriends ~= false and FS.friendsBlocked == true
+    end
+
+    function FS.isFriendsCheckPending()
+        return cfg.blockFarmOnFriends ~= false and FS.friendsCheckDone ~= true
+    end
+
+    FS.friendsCheckDone = nil
+    FS.friendCheckRunning = false
+    task.spawn(function()
+        task.wait(2)
+        if stopped or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
+        writeMyAccountFile()
+        FS.refreshFarmFriends("startup")
+        while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
+            local delaySec = (cfg.blockFarmOnFriends ~= false and FS.friendsBlocked == true) and 90 or 300
+            local deadline = os.clock() + delaySec
+            while os.clock() < deadline do
+                if stopped or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
+                task.wait(1)
+            end
+            if stopped or getgenv().__OhioFarmEpoch ~= MY_EPOCH then return end
+            writeMyAccountFile()
+            FS.refreshFarmFriends(FS.friendsBlocked and "recheck-blocked" or "periodic")
+        end
+    end)
+    onCleanup(function()
+        FS.friendCheckRunning = false
     end)
 end
 
@@ -5320,6 +5658,35 @@ function FS.sendKickAlert(message, reason)
     FS.kickAlertSent = true
     FS.kickAlertAt = now
     local content, isBan = FS.kickAlertContent(message, reason)
+    local fullMessage = tostring(message or "")
+    local playerNames = {}
+    pcall(function()
+        for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+            playerNames[#playerNames + 1] = tostring(p.Name) .. "(" .. tostring(p.UserId) .. ")"
+        end
+    end)
+    if FS.dbg then
+        local statsJson = "?"
+        pcall(function()
+            statsJson = tostring(game:GetService("HttpService"):JSONEncode(FS.stats or {}))
+        end)
+        pcall(FS.dbg, "KICK", "DETAIL",
+            "reason=", tostring(reason), "isBan=", tostring(isBan),
+            "player=", tostring(LP.Name), "userId=", tostring(LP.UserId),
+            "placeId=", tostring(game.PlaceId), "job=", tostring(game.JobId),
+            "epoch=", tostring(getgenv().__OhioFarmEpoch),
+            "hopMode=", tostring(hopMode), "farm=", tostring(cfg.farm),
+            "farmFriendGuard=", tostring(cfg.blockFarmOnFriends ~= false),
+            "farmBlockedByFriends=", tostring(FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends() or false),
+            "mutualFriends=", table.concat(FS.friendMutual or {}, ";"),
+            "messageRaw=", string.format("%q", fullMessage),
+            "players=", table.concat(playerNames, ","),
+            "stats=", statsJson,
+            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+    end
+    if FS.dumpRecentLogs then
+        pcall(FS.dumpRecentLogs, "kick reason=" .. tostring(reason))
+    end
     local url = tostring(cfg.webhookUrl or ""):match("^%s*(.-)%s*$") or ""
     local threadUrl = tostring(cfg.threadWebhookUrl or ""):match("^%s*(.-)%s*$") or ""
     local kickThread = tostring(cfg.threadKick or ""):match("^%s*(.-)%s*$") or ""
@@ -5386,6 +5753,11 @@ do
                 end
                 FS.kickPendingMessage = err
                 FS.kickPendingAt = os.clock()
+                if FS.dbg then
+                    pcall(FS.dbg, "KICK", "ErrorMessageChanged",
+                        "messageRaw=", string.format("%q", tostring(err)),
+                        "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+                end
                 FS.sendKickAlert(err, "ErrorMessage")
             end
         end)
@@ -5402,6 +5774,15 @@ do
                 pending = ""
             end
             local msg = pending ~= "" and pending or err
+            if FS.dbg then
+                pcall(FS.dbg, "KICK", "PlayerRemoving",
+                    "reasonName=", tostring(reasonName), "reasonRaw=", string.format("%q", tostring(reason)),
+                    "errRaw=", string.format("%q", tostring(err)),
+                    "pendingRaw=", string.format("%q", tostring(pending)),
+                    "hopMode=", tostring(hopMode), "farm=", tostring(cfg.farm),
+                    "farmBlockedByFriends=", tostring(FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends() or false),
+                    "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+            end
             if not FS.isTeleportFailureMessage(msg) then
                 if reasonName == "CreatorKick" or reasonName == "PlatformKick" or msg ~= "" then
                     FS.sendKickAlert(msg, reasonName)
@@ -5849,10 +6230,20 @@ Content Creator|2406878288|xXYORUXx07
                 .. " (" .. tostring(info.role) .. ") — "
                 .. (useHop and "serverhop вместо выхода, вебхук в фоне" or "выхожу сразу, вебхук в фоне"))
         end)
+        local plist = {}
+        for _, p in ipairs(players:GetPlayers()) do
+            plist[#plist + 1] = tostring(p.Name) .. "(" .. tostring(p.UserId) .. ")"
+        end
         pcall(FS.dbg, "STAFF", "DETECTED", "name=", tostring(plr.Name),
             "userId=", tostring(plr.UserId), "role=", tostring(info.role),
             "mode=", useHop and "serverhop" or "leave",
-            "ctx=", FS.dbgContext())
+            "placeId=", tostring(game.PlaceId), "job=", tostring(game.JobId),
+            "hopMode=", tostring(hopMode), "farm=", tostring(cfg.farm),
+            "players=", table.concat(plist, ","),
+            "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+        if FS.dumpRecentLogs then
+            pcall(FS.dumpRecentLogs, "staff detected " .. tostring(plr.Name))
+        end
 
         if useHop then
             -- Берём только staffHop, принадлежащий ЭТОМУ экземпляру (эпохе):
@@ -7420,6 +7811,8 @@ local christmasIdleStep
 -- дилер, кейсы, открытие своих кейсов, Gem Cabinet, банк/ювелирка/сейфы/деньги/печеньки,
 -- Christmas и т.д.). Возвращает true, если было выполнено действие.
 FS.autoFarmTick = function()
+    if FS.isFriendsCheckPending and FS.isFriendsCheckPending() then return false end
+    if FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends() then return false end
     if dead() then
         if not FS.dbgWasDead then
             FS.dbgWasDead = true
@@ -7765,7 +8158,9 @@ local function doServerHop()
     saveHopHistory()
     local myId = tonumber(LP.UserId) or 0
     local curJob = tostring(game.JobId or "")
-    while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH do
+    while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
+        and not (FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends())
+        and not (FS.isFriendsCheckPending and FS.isFriendsCheckPending()) do
         local id = pickHopServer()
         if id then
             -- Резервируем выбранный сервер в общем реестре, чтобы другой аккаунт
@@ -7826,7 +8221,9 @@ task.spawn(function()
     -- ohio_bot_<UserId>.json свежей, чтобы другие аккаунты не прыгнули сюда же.
     task.spawn(function()
         while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
-            if hopMode then
+            if hopMode
+                and not (FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends())
+                and not (FS.isFriendsCheckPending and FS.isFriendsCheckPending()) then
                 writeHopClaim(tostring(game.JobId or ""), hopClaimTarget or "")
             end
             task.wait(5)
@@ -7835,6 +8232,11 @@ task.spawn(function()
 
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
         if not hopMode then
+            task.wait(0.5)
+            continue
+        end
+        if (FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends())
+            or (FS.isFriendsCheckPending and FS.isFriendsCheckPending()) then
             task.wait(0.5)
             continue
         end
@@ -8849,6 +9251,22 @@ Tabs.AutoFarm:AddToggle("FarmMaster", {
     Description = "Главный выключатель (все циклы)",
     Default = false,
     Callback = function(state)
+        if state and FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends() then
+            cfg.farm = false
+            Fluent:Notify({
+                Title = "АвтоФарм",
+                Content = L("Заблокировано: аккаунт в друзьях с аккаунтами фермы. Удали друзей в Roblox.", "Blocked: account is friends with farm accounts. Unfriend them in Roblox."),
+                Duration = 6,
+            })
+            local fm = Options and Options.FarmMaster
+            if fm and fm.SetValue then
+                task.spawn(function()
+                    task.wait()
+                    pcall(function() fm:SetValue(false) end)
+                end)
+            end
+            return
+        end
         cfg.farm = state
         if state then
             -- при включении АвтоФарма сам включается тумблер избранного
@@ -9627,11 +10045,12 @@ local function buildHopCopyText()
             math.floor(cfg.hopMinAway or 10), math.floor(cfg.hopRetry or 20)
         ),
         string.format(
-            "  jewelry = %s, treasure = %s, storeGems = %s, airdrop = %s, sellDealer = %s, autoCases = %s, autoCasesReserve = %d,",
+            "  jewelry = %s, treasure = %s, storeGems = %s, airdrop = %s, sellDealer = %s, autoCases = %s, autoCasesReserve = %d, blockFarmOnFriends = %s,",
             tostring(cfg.farmJewelry == true), tostring(cfg.farmTreasureMap == true),
             tostring(cfg.autoStoreGems == true), tostring(cfg.autoAirdrop == true),
             tostring(cfg.autoSellDealer == true), tostring(cfg.autoCases == true),
-            math.floor(tonumber(cfg.autoCasesReserve) or 30000)
+            math.floor(tonumber(cfg.autoCasesReserve) or 30000),
+            tostring(cfg.blockFarmOnFriends ~= false)
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
@@ -12034,6 +12453,49 @@ Tabs.Settings:AddToggle("SeparateServers", {
     end,
 })
 
+Tabs.Settings:AddToggle("BlockFarmOnFriends", {
+    Title = "Не фармить, если аккаунты фермы в друзьях",
+    Description = "Проверяет друзей (GetFriendsAsync). Если другой аккаунт LeanHub у тебя в друзьях — AutoFarm/ServerHop останавливается и пишется предупреждение в лог, пока дружбу не удалят в Roblox",
+    Default = cfg.blockFarmOnFriends ~= false,
+    Callback = function(state)
+        cfg.blockFarmOnFriends = state == true
+        if state == true then
+            task.spawn(function() pcall(FS.refreshFarmFriends, "toggle") end)
+        else
+            FS.friendsBlocked = false
+            if FS.dbg then
+                pcall(FS.dbg, "FRIENDS", "guard disabled by user",
+                    "mutual=", table.concat(FS.friendMutual or {}, ";"))
+            end
+        end
+        scheduleConfigSave(0.35)
+    end,
+})
+
+Tabs.Settings:AddButton({
+    Title = "Проверить друзей фермы",
+    Description = "Проверить, есть ли среди друзей другие аккаунты LeanHub (результат в логе и уведомлении)",
+    Callback = function()
+        task.spawn(function()
+            local ok, res = pcall(FS.refreshFarmFriends, "manual")
+            if not ok then
+                Fluent:Notify({ Title = "LeanHub: друзья фермы", Content = "Ошибка проверки: " .. tostring(res), Duration = 5 })
+            elseif res == false then
+                Fluent:Notify({ Title = "LeanHub: друзья фермы", Content = L("Проверка уже выполняется…", "Check is already running…"), Duration = 3 })
+            elseif FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends() then
+                Fluent:Notify({ Title = "LeanHub: друзья фермы",
+                    Content = L("В друзьях есть аккаунты фермы: ", "Farm accounts found in friends: ") .. table.concat(FS.friendMutual or {}, ", "),
+                    Duration = 8 })
+            else
+                local total = tostring(FS.friendsTotal or "?")
+                Fluent:Notify({ Title = "LeanHub: друзья фермы",
+                    Content = string.format(L("Среди друзей нет аккаунтов фермы (всего друзей: %s)", "No farm accounts among friends (total friends: %s)"), total),
+                    Duration = 4 })
+            end
+        end)
+    end,
+})
+
 Tabs.Settings:AddToggle("ExitOnStaff", {
     Title = "Выход при встрече админа",
     Description = "Если в игре есть игрок из стаффа группы — отправить вебхук и выйти из игры",
@@ -12406,6 +12868,7 @@ Tabs.Settings:AddButton({
         cfg.stealthFarm = true
         cfg.farm = false
         cfg.separateServers = false
+        cfg.blockFarmOnFriends = true
         if FS.lowResource then
             FS.lowResource.apply(false)
         end
@@ -12459,6 +12922,7 @@ Tabs.Settings:AddButton({
         syncReset("PickupFilter", "")
         syncReset("FarmMaster", false)
         syncReset("SeparateServers", false)
+        syncReset("BlockFarmOnFriends", true)
         syncReset("AutoFav", false)
         syncReset("AutoFavTeleport", true)
         syncReset("IndependentFavorites", true)
@@ -12574,6 +13038,7 @@ Tabs.Settings:AddButton({
         syncLoad("FarmTreasureMap", cfg.farmTreasureMap)
         syncLoad("AutoUseBoxes", cfg.autoUseBoxes)
         syncLoad("SeparateServers", cfg.separateServers == true)
+        syncLoad("BlockFarmOnFriends", cfg.blockFarmOnFriends ~= false)
         syncLoad("HopBank", cfg.farmBank)
         syncLoad("HopSafe", cfg.farmSafe)
         syncLoad("HopMoney", cfg.farmCash)
@@ -12675,6 +13140,7 @@ do
     syncOpt("FarmTreasureMap", src.farmTreasureMap)
     syncOpt("AutoUseBoxes", src.autoUseBoxes)
     syncOpt("SeparateServers", src.separateServers == true)
+    syncOpt("BlockFarmOnFriends", src.blockFarmOnFriends ~= false)
     syncOpt("HopBank", src.farmBank)
     syncOpt("HopSafe", src.farmSafe)
     syncOpt("HopMoney", src.farmCash)
@@ -12864,6 +13330,8 @@ do
             return cfg.separateServers == true and cfg.farm == true
                 and not hopMode and not spyMode and not HEADLESS
                 and not Fluent.Unloaded
+                and not (FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends())
+                and not (FS.isFriendsCheckPending and FS.isFriendsCheckPending())
         end
 
         local function writeReg(jobIdVal, targetVal, stateVal)
