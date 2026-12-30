@@ -1234,6 +1234,7 @@ FS.treasureCooldown = FS.treasureCooldown or {}                    -- [guid] = u
 FS.bank = FS.bank or { phase = "cash", presses = 0, lastCash = nil }
 FS.stats = FS.stats or { grabbed = 0, safes = 0, vaults = 0, buys = 0, cash = 0 }
 FS.stats.treasure = FS.stats.treasure or 0
+FS.staffHopActive = false
 -- Человекоподобная задержка для антидетекта (Stealth-режим)
 FS.jitter = function(base, spread)
     if cfg.stealthMode == false then return base end
@@ -6265,6 +6266,7 @@ Content Creator|2406878288|xXYORUXx07
             if hopFn then
                 okHop, hopRes = pcall(hopFn, plr, info.role)
             end
+            FS.staffHopActive = false
             if okHop and hopRes == true then
                 return
             end
@@ -7811,6 +7813,7 @@ local christmasIdleStep
 -- дилер, кейсы, открытие своих кейсов, Gem Cabinet, банк/ювелирка/сейфы/деньги/печеньки,
 -- Christmas и т.д.). Возвращает true, если было выполнено действие.
 FS.autoFarmTick = function()
+    if FS.staffHopActive then return false end
     if FS.isFriendsCheckPending and FS.isFriendsCheckPending() then return false end
     if FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends() then return false end
     if dead() then
@@ -8160,7 +8163,8 @@ local function doServerHop()
     local curJob = tostring(game.JobId or "")
     while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
         and not (FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends())
-        and not (FS.isFriendsCheckPending and FS.isFriendsCheckPending()) do
+        and not (FS.isFriendsCheckPending and FS.isFriendsCheckPending())
+        and not FS.staffHopActive do
         local id = pickHopServer()
         if id then
             -- Резервируем выбранный сервер в общем реестре, чтобы другой аккаунт
@@ -8233,6 +8237,10 @@ task.spawn(function()
     while not stopped and getgenv().__OhioFarmEpoch == MY_EPOCH do
         if not hopMode then
             task.wait(0.5)
+            continue
+        end
+        if FS.staffHopActive then
+            task.wait(0.2)
             continue
         end
         if (FS.isFarmBlockedByFriends and FS.isFarmBlockedByFriends())
@@ -13730,81 +13738,124 @@ do
             if not isAlive() then return false, "stale" end
             if hopping then return false end
             hopping = true
+            FS.staffHopActive = true
             -- Если стафф попался в момент загрузки/телепорта — дожидаемся,
             -- пока игра прогрузится, прежде чем звать TeleportToPlaceInstance.
             local loadDeadline = nowClock() + 20
             while isAlive() and not game:IsLoaded() and nowClock() < loadDeadline do
                 task.wait(0.25)
             end
-            if not isAlive() then hopping = false; return false, "stale" end
+            if not isAlive() then
+                FS.staffHopActive = false
+                hopping = false
+                return false, "stale"
+            end
             local myJob = tostring(game.JobId or "")
             local regActive = isActiveConfig()
             if regActive then writeReg("", "", "staffhop") end
+            -- Общий реестр ohio_bot_<UserId>.json (его же пишет ServerHop).
+            -- Резервируем целевой сервер и перепроверяем через паузу, как в ServerHop:
+            -- при одновременной заявке побеждает меньший UserId, остальные берут другой.
+            writeHopClaim("", "")
             local exclude = {}
             local staffName = staffPlr and tostring(staffPlr.Name) or "?"
             for attempt = 1, 4 do
-                if not isAlive() then return true end
+                if not isAlive() then
+                    FS.staffHopActive = false
+                    hopping = false
+                    return true
+                end
                 local peers = readPeers()
                 local target = pickFreeServer(peers, exclude)
                 if target then
-                    if regActive then writeReg("", target, "staffhop") end
-                    local queued = queueReload(autoFarm)
-                    if queued then
-                        local original = tostring(game.JobId or "")
-                        local tpFailed, tpFailMsg = false, nil
-                        local tpConn = nil
-                        pcall(function()
-                            tpConn = TeleportService.TeleportInitFailed:Connect(function(plr, result, err)
-                                if plr == LP then
-                                    tpFailed = true
-                                    tpFailMsg = tostring(result) .. " " .. tostring(err)
-                                end
-                            end)
-                        end)
-                        local okTp, errTp = pcall(function()
-                            TeleportService:TeleportToPlaceInstance(game.PlaceId, target, LP)
-                        end)
-                        if okTp then
-                            dbgLog("staff-hop -> " .. target .. " attempt=" .. tostring(attempt)
-                                .. " staff=" .. staffName .. " autoFarm=" .. tostring(autoFarm))
-                            local deadline = nowClock() + 15
-                            while nowClock() < deadline do
-                                if not isAlive() then
-                                    pcall(function() if tpConn then tpConn:Disconnect() end end)
-                                    return true
-                                end
-                                if tostring(game.JobId or "") ~= original then
-                                    pcall(function() if tpConn then tpConn:Disconnect() end end)
-                                    return true
-                                end
-                                if tpFailed then break end
-                                if regActive and nowClock() - lastWritten >= REG_HEARTBEAT then
-                                    writeReg("", target, "staffhop")
-                                end
-                                task.wait(0.25)
-                            end
-                            pcall(function() if tpConn then tpConn:Disconnect() end end)
-                            exclude[target] = nowClock() + 300
-                            hopBlacklist[target] = nowClock() + 300
-                            if tpFailed then
-                                clearTeleportQueue()
-                                dbgLog("staff-hop init failed target=" .. target .. " " .. tostring(tpFailMsg))
-                            else
-                                dbgLog("staff-hop timeout target=" .. target .. " retry")
-                            end
-                            task.wait(0.3)
-                        else
-                            pcall(function() if tpConn then tpConn:Disconnect() end end)
-                            exclude[target] = nowClock() + 300
-                            hopBlacklist[target] = nowClock() + 300
-                            clearTeleportQueue()
-                            dbgLog("staff-hop error target=" .. target .. " err=" .. tostring(errTp))
-                            task.wait(0.3)
+                    writeHopClaim("", target)
+                    local reserveDeadline = nowClock() + 0.7 + math.random() * 0.35
+                    while nowClock() < reserveDeadline do
+                        if not isAlive() then
+                            FS.staffHopActive = false
+                            hopping = false
+                            return true
                         end
+                        task.wait(0.05)
+                    end
+                    local busy, claims = readHopPeerState()
+                    local rival = claims[target]
+                    if busy[target] or (rival and rival < myId) then
+                        exclude[target] = nowClock() + 300
+                        hopBlacklist[target] = nowClock() + 300
+                        writeHopClaim("", "")
+                        dbgLog("staff-hop reservation lost target=" .. target
+                            .. (rival and (" rival=" .. tostring(rival)) or " busy"))
+                        task.wait(0.2)
                     else
-                        clearTeleportQueue()
-                        dbgLog("staff-hop: queue_on_teleport unavailable")
-                        break
+                        local queued = queueReload(autoFarm)
+                        if queued then
+                            local original = tostring(game.JobId or "")
+                            local tpFailed, tpFailMsg = false, nil
+                            local tpConn = nil
+                            pcall(function()
+                                tpConn = TeleportService.TeleportInitFailed:Connect(function(plr, result, err)
+                                    if plr == LP then
+                                        tpFailed = true
+                                        tpFailMsg = tostring(result) .. " " .. tostring(err)
+                                    end
+                                end)
+                            end)
+                            local okTp, errTp = pcall(function()
+                                TeleportService:TeleportToPlaceInstance(game.PlaceId, target, LP)
+                            end)
+                            if okTp then
+                                dbgLog("staff-hop -> " .. target .. " attempt=" .. tostring(attempt)
+                                    .. " staff=" .. staffName .. " autoFarm=" .. tostring(autoFarm))
+                                local deadline = nowClock() + 15
+                                local lastKeep = nowClock()
+                                while nowClock() < deadline do
+                                    if not isAlive() then
+                                        pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                        FS.staffHopActive = false
+                                        hopping = false
+                                        return true
+                                    end
+                                    if tostring(game.JobId or "") ~= original then
+                                        pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                        FS.staffHopActive = false
+                                        hopping = false
+                                        return true
+                                    end
+                                    if tpFailed then break end
+                                    if nowClock() - lastKeep >= REG_HEARTBEAT then
+                                        lastKeep = nowClock()
+                                        writeHopClaim("", target)
+                                        if regActive then writeReg("", target, "staffhop") end
+                                    end
+                                    task.wait(0.25)
+                                end
+                                pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                exclude[target] = nowClock() + 300
+                                hopBlacklist[target] = nowClock() + 300
+                                if tpFailed then
+                                    clearTeleportQueue()
+                                    dbgLog("staff-hop init failed target=" .. target .. " " .. tostring(tpFailMsg))
+                                else
+                                    dbgLog("staff-hop timeout target=" .. target .. " retry")
+                                end
+                                writeHopClaim("", "")
+                                task.wait(0.3)
+                            else
+                                pcall(function() if tpConn then tpConn:Disconnect() end end)
+                                exclude[target] = nowClock() + 300
+                                hopBlacklist[target] = nowClock() + 300
+                                clearTeleportQueue()
+                                dbgLog("staff-hop error target=" .. target .. " err=" .. tostring(errTp))
+                                writeHopClaim("", "")
+                                task.wait(0.3)
+                            end
+                        else
+                            clearTeleportQueue()
+                            writeHopClaim("", "")
+                            dbgLog("staff-hop: queue_on_teleport unavailable")
+                            break
+                        end
                     end
                 else
                     dbgLog("staff-hop: no free server")
@@ -13815,8 +13866,11 @@ do
                 clearTeleportQueue()
                 if regActive and isActiveConfig() then
                     writeReg(myJob, "", "active")
+                else
+                    writeHopClaim(myJob, "")
                 end
             end
+            FS.staffHopActive = false
             hopping = false
             return false
         end
