@@ -11532,6 +11532,7 @@ FS.gemCabinetPending = function()
     if not cfg.autoGemCabinet then return false end
     local st = FS.gemCabinetState
     if type(st) ~= "table" then return false end
+    if os.clock() < (st.nextAt or 0) then return false end
     if st.pendingPlace then return true end
     if st.canBuyIfMoney then
         local cost = gemCabinetCostAndLimit()
