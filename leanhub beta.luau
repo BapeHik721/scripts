@@ -3868,8 +3868,11 @@ do
         if not okBeam then
             return false, "parabolicBeam: " .. tostring(beamErr), info
         end
+        -- В новом Throwable-контроллере throw(instance) требует RightHand персонажа:
+        -- внутри проверка `instance.Parent == a1.character`. Передача ctrl даёт
+        -- мгновенный return без FireServer("throwItem") и без расхода патрона.
         local okThrow, throwErr = pcall(function()
-            ctrl.throw(ctrl)
+            ctrl.throw(hand)
         end)
         if not okThrow then
             return false, "throw: " .. tostring(throwErr), info
