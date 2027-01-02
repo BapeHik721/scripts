@@ -3393,6 +3393,112 @@ do
     end
 end
 
+-- Подбор позиции для подбора предмета с реальной линией видимости.
+-- Скрытный режим ставит персонажа на 5 студов ниже предмета; для предметов
+-- на полках/в витринах/за перекрытием сервер отклоняет prompt, поэтому
+-- ищем ближайшую безопасную точку рядом с предметом с прямой видимостью.
+FS.findPickupStandPos = function(model, pos, prompt)
+    local target = (type(FS._promptWorldPosSafe) == "function" and FS._promptWorldPosSafe(prompt)) or pos
+    if not target then return nil end
+    local ch = LP.Character
+    local hrp0 = ch and ch:FindFirstChild("HumanoidRootPart")
+    local head0 = ch and ch:FindFirstChild("Head")
+    local headOffset = Vector3.new(0, 1.4, 0)
+    if hrp0 and head0 then
+        local off = head0.Position - hrp0.Position
+        if off.Magnitude > 0.5 and off.Magnitude < 4 then headOffset = off end
+    end
+    local exclude = {}
+    if ch then table.insert(exclude, ch) end
+    if model then table.insert(exclude, model) end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.FilterDescendantsInstances = exclude
+    pcall(function() rp.RespectCanCollide = true end)
+    local under = pos - Vector3.new(0, 5, 0)
+
+    local function withinRange(hrp)
+        local eye = hrp + headOffset
+        local d = target - eye
+        local dm = d.Magnitude
+        if dm < 0.15 or dm > 5.4 then return false end
+        return true
+    end
+    local function losClear(hrp)
+        local eye = hrp + headOffset
+        local d = target - eye
+        if d.Magnitude < 0.05 then return true end
+        local hit = workspace:Raycast(eye, d, rp)
+        return hit == nil
+    end
+    local function insideSolid(hrp)
+        local hits = workspace:GetPartBoundsInBox(
+            CFrame.new(hrp + Vector3.new(0, 0.4, 0)), Vector3.new(1.8, 3.2, 1.8))
+        for _, part in ipairs(hits) do
+            if part:IsA("BasePart") and part.CanCollide and part.CanQuery then
+                return true
+            end
+        end
+        return false
+    end
+    local function tryCandidate(hrp)
+        if not hrp then return nil end
+        if (hrp - under).Magnitude < 1 then return nil end
+        if not withinRange(hrp) then return nil end
+        if insideSolid(hrp) then return nil end
+        if losClear(hrp) then return hrp end
+        return nil
+    end
+
+    local angles = { 0, 45, 90, 135, 180, 225, 270, 315 }
+    -- 1) нормальная позиция на полу рядом с предметом
+    for _, r in ipairs({ 2.5, 3.5, 4.5 }) do
+        for _, ang in ipairs(angles) do
+            local a = math.rad(ang)
+            local ox, oz = math.cos(a) * r, math.sin(a) * r
+            local origin = Vector3.new(target.X + ox, target.Y + 1.2, target.Z + oz)
+            local hit = workspace:Raycast(origin, Vector3.new(0, -12, 0), rp)
+            if hit and hit.Normal.Y > 0.5 then
+                local ok = tryCandidate(hit.Position + Vector3.new(0, 3.0, 0))
+                if ok then return ok end
+            end
+        end
+    end
+    -- 2) позиция рядом на высоте предмета (полка/верх этажа/витрина)
+    for _, r in ipairs({ 2.5, 3.5, 4.2 }) do
+        for _, dy in ipairs({ -1, 0, -2, 1 }) do
+            for _, ang in ipairs(angles) do
+                local a = math.rad(ang)
+                local cand = Vector3.new(
+                    target.X + math.cos(a) * r, target.Y + dy, target.Z + math.sin(a) * r)
+                local ok = tryCandidate(cand)
+                if ok then return ok end
+            end
+        end
+    end
+    return nil
+end
+
+FS.movePinnedTo = function(hrpPos)
+    if not hrpPos then return false end
+    local ch = LP.Character
+    if not ch then return false end
+    local cf = CFrame.new(hrpPos)
+    local ok = pcall(function() ch:PivotTo(cf) end)
+    if not ok then return false end
+    local h = ch:FindFirstChild("HumanoidRootPart")
+    if h then
+        h.AssemblyLinearVelocity = Vector3.zero
+        h.AssemblyAngularVelocity = Vector3.zero
+    end
+    if FS.stealth and FS.stealth.isEnabled() and FS.stealth.pin then
+        FS.stealth.pin(cf)
+    else
+        pcall(function() TP.go(hrpPos, { up = 0 }) end)
+    end
+    return true
+end
+
 local function grabEntry(entry, force)
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -3492,12 +3598,27 @@ local function grabEntry(entry, force)
     -- спамим E до 5 секунд: предмет либо подберётся, либо этот экземпляр
     -- находится в недоступной локации — тогда больше его не трогаем вообще
     local deadline = os.clock() + 5
+    local loopStart = os.clock()
+    local movedFallback = false
     while os.clock() < deadline do
         if stopped then return false end
         if entry.model.Parent == nil then return finishPickup() end
         local pr = entry.model:FindFirstChildWhichIsA("ProximityPrompt", true)
         if pr then
             firePrompt(pr)
+            if entry.model.Parent == nil then return finishPickup() end
+            if not movedFallback and os.clock() - loopStart >= 0.9 then
+                movedFallback = true
+                local fb = FS.findPickupStandPos(entry.model, pos, pr)
+                if fb then
+                    FS.movePinnedTo(fb)
+                    FS.dbg("GRAB", "reposition LOS", "item=", entry.name,
+                        "model=", tostring(entry.model.Name),
+                        "hrp=", string.format("%.1f,%.1f,%.1f", fb.X, fb.Y, fb.Z),
+                        "ctx=", FS.dbgContext())
+                    task.wait(0.12)
+                end
+            end
         end
         task.wait(0.15)
     end
@@ -3522,7 +3643,12 @@ local function grabEntry(entry, force)
     local fails = (FS.favFailCount[entry.model] or 0) + 1
     FS.favFailCount[entry.model] = fails
     local isTop = type(FS.isTopPingItem) == "function" and FS.isTopPingItem(entry.name) == true
-    if fails >= 3 and not isTop then
+    -- Рождественские гемы/кольца — временный квестовый лут: не заносим их
+    -- в постоянный чёрный список и пробуем снова быстрее (например, если
+    -- предмет стал доступен после открытия двери/витрины).
+    local isTempGem = XMAS_GEM_NAMES[norm(entry.name)] == true
+        or XMAS_RING_NAMES[norm(entry.name)] == true
+    if fails >= 3 and not isTop and not isTempGem then
         local key = norm(entry.name)
         if not FS.exceptions[key] then
             FS.exceptions[key] = true
@@ -3539,12 +3665,18 @@ local function grabEntry(entry, force)
         skipUntil[entry.model] = os.clock() + 600
         return false
     end
-    skipUntil[entry.model] = os.clock() + 600
-    print(string.format("[LeanHub] не подобрался за 5 c — повторю через 10 мин: %s", entry.name))
+    local retrySec = isTempGem and 25 or 600
+    skipUntil[entry.model] = os.clock() + retrySec
+    if isTempGem then
+        print(string.format("[LeanHub] не подобрался за 5 c — повторю через 25 c: %s", entry.name))
+    else
+        print(string.format("[LeanHub] не подобрался за 5 c — повторю через 10 мин: %s", entry.name))
+    end
     FS.dbg("GRAB", "FAIL timeout", "item=", entry.name, "model=", tostring(entry.model.Name),
         "dist=", string.format("%.1f", dist), "maxDist=", tostring(maxDist),
         "promptEn=", tostring(prompt.Enabled), "fails=", fails,
-        "topPing=", tostring(isTop), "retryIn=", 600,
+        "hold=", tostring(prompt.HoldDuration), "act=", tostring(prompt.ActionText),
+        "topPing=", tostring(isTop), "retryIn=", retrySec,
         "ctx=", FS.dbgContext())
     return false
 end
@@ -11594,13 +11726,17 @@ FS.gemCabinetStep = function()
         st.nextAt = now + 2
         return false
     end
-    local owned = tonumber(hd.furniture and hd.furniture.GemCabinet or 0) or 0
+    -- getHouseData().furniture — это НЕразмещённая мебель в запасе (как в
+    -- BuildWindow), а не общее количество. Всего во владении = на участке + запас.
+    local stored = tonumber(hd.furniture and hd.furniture.GemCabinet or 0) or 0
     local placed = FS.countPlacedFurniture(hp.houseModel, "GemCabinet")
-    st.owned = owned
+    local totalOwned = placed + stored
+    st.stored = stored
     st.placed = placed
+    st.total = totalOwned
 
-    -- 1) сначала ставим уже купленные кабинеты
-    if placed < owned then
+    -- 1) сначала ставим уже купленные кабинеты из запаса
+    if stored > 0 then
         st.pendingPlace = true
         st.canBuyIfMoney = false
         local okPlace, res = FS.placeOwnedFurnitureAtHome("GemCabinet")
@@ -11609,23 +11745,29 @@ FS.gemCabinetStep = function()
             st.nextAt = os.clock() + 0.8
             local spotStr = type(res) == "Vector3"
                 and string.format("%.1f,%.1f,%.1f", res.X, res.Y, res.Z) or tostring(res)
-            print(string.format("[LeanHub] Gem Cabinet: поставлен дома (%d/%d)", placed + 1, owned))
-            FS.dbg("FURNITURE", "GemCabinet placed", "placed=", placed + 1, "owned=", owned,
+            print(string.format("[LeanHub] Gem Cabinet: поставлен дома (%d/%d, в запасе %d)",
+                placed + 1, totalOwned, math.max(0, stored - 1)))
+            FS.dbg("FURNITURE", "GemCabinet placed", "placed=", placed + 1,
+                "stored=", stored, "total=", totalOwned,
                 "spot=", spotStr, "ctx=", FS.dbgContext())
             return true
         end
         st.nextAt = os.clock() + 2
-        if not st.placeWarned then
+        local reasonStr = tostring(res)
+        if not st.placeWarned or st.placeWarnedReason ~= reasonStr then
             st.placeWarned = true
-            print("[LeanHub] Gem Cabinet: не удалось поставить дома (" .. tostring(res) .. ")")
-            FS.dbg("FURNITURE", "GemCabinet place FAILED", "err=", tostring(res), "ctx=", FS.dbgContext())
+            st.placeWarnedReason = reasonStr
+            print("[LeanHub] Gem Cabinet: не удалось поставить дома (" .. reasonStr .. ")")
+            FS.dbg("FURNITURE", "GemCabinet place FAILED", "err=", reasonStr,
+                "placed=", placed, "stored=", stored, "total=", totalOwned,
+                "ctx=", FS.dbgContext())
         end
         return false
     end
     st.pendingPlace = false
 
-    -- 2) покупаем, если есть деньги и не достигнут лимит
-    if owned < limit then
+    -- 2) покупаем, если есть деньги и общее количество (дом + запас) < лимита
+    if totalOwned < limit then
         st.canBuyIfMoney = true
         if money() >= cost then
             local fos = workspace:FindFirstChild("FurnitureOnSale")
@@ -11652,20 +11794,23 @@ FS.gemCabinetStep = function()
                     return true
                 end
                 if limitErr ~= nil then
-                    print("[LeanHub] Gem Cabinet: лимит (" .. tostring(limitErr) .. ")")
+                    print(string.format("[LeanHub] Gem Cabinet: лимит (%s, всего %d/%d)",
+                        tostring(limitErr), totalOwned, limit))
                     st.canBuyIfMoney = false
                     st.nextAt = os.clock() + 60
                     return true
                 end
                 if bought then
-                    print(string.format("[LeanHub] Gem Cabinet: куплен за $%d (owned %s)",
-                        math.floor(cost), tostring(ownedNow)))
-                    FS.dbg("FURNITURE", "GemCabinet bought", "cost=", cost, "owned=", tostring(ownedNow),
+                    print(string.format("[LeanHub] Gem Cabinet: куплен за $%d (в запасе %s, лимит %d)",
+                        math.floor(cost), tostring(ownedNow), limit))
+                    FS.dbg("FURNITURE", "GemCabinet bought", "cost=", cost,
+                        "storedNow=", tostring(ownedNow), "placed=", placed,
+                        "totalBefore=", totalOwned,
                         "money=", FS.dbgMoney(), "ctx=", FS.dbgContext())
                     st.nextAt = os.clock() + 0.7
                     return true
                 end
-                if type(ownedNow) == "number" and ownedNow > owned then
+                if type(ownedNow) == "number" and ownedNow > stored then
                     st.nextAt = os.clock() + 0.5
                     return false
                 end
