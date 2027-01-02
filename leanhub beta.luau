@@ -2564,7 +2564,10 @@ do
                     end
                 end
             end
-            if not blocked then chosen = cand break end
+            if not blocked then
+                chosen = cand
+                break
+            end
             h += 3
         end
         if not chosen then chosen = Vector3.new(pos.X, pos.Y + hi, pos.Z) end
@@ -4739,11 +4742,8 @@ local function crackVaultDoor(door, maxTries)
         -- запасной путь: бросок TNT в дверь
         if not alive() then return false end
         if FS.stealth and FS.stealth.isEnabled() then
-            -- Замораживаемся в открытом воздухе НАД дверью (вне радиуса взрыва TNT):
-            -- старый hideAt(pos,14) клал персонажа внутрь тротуара/под карту,
-            -- и взрыв TNT сдувал его в бездну (смерть).
-            local frozenCf = FS.stealth.freezeAirSafe and FS.stealth.freezeAirSafe(pos, 31, 37)
-            if not frozenCf then FS.stealth.hideAt(pos, 14) end
+            -- старая проверенная точка броска под картой (TNT летит в дверь)
+            FS.stealth.hideAt(pos, 14)
             task.wait(0.5)
         else
             TP.go(pos, { offset = 12 })
@@ -4758,7 +4758,17 @@ local function crackVaultDoor(door, maxTries)
         FS.dbg("BANK_VAULT", "TNT try", "try=", tries,
             "door=", string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z),
             "ctx=", FS.dbgContext(), FS.dbgInvSummary())
-        throwTNTAt(pos)
+        local thrown = throwTNTAt(pos)
+        if thrown and FS.stealth and FS.stealth.isEnabled() and FS.stealth.freezeAirSafe then
+            -- TNT уже выпущен сервером: уходим в открытый воздух далеко от взрыва
+            -- (60+ студов от двери), замораживаемся там, чтобы взрыв не задел
+            -- и не сдул персонажа в бездну. Ждём чуть-чуть, чтобы сервер успел
+            -- принять throwItem со старой позиции руки.
+            task.wait(0.45)
+            if stopped or dead() then return false end
+            FS.stealth.freezeAirSafe(pos, 60, 66)
+            task.wait(0.15)
+        end
         -- ждём исчезновения двери даже при просевшем HP (взрыв TNT мог задеть игрока)
         if waitFor(function()
             return door.Parent == nil
