@@ -2540,6 +2540,48 @@ do
         return cf
     end
 
+    -- Заморозка в открытом воздухе (вне геометрии), чтобы взрыв TNT не задел
+    -- и не сдул персонажа в бездну. hideAt(...) мог положить его внутрь
+    -- тротуара/стены — физика выталкивала вниз под карту.
+    function S.freezeAirSafe(pos, minUp, maxUp)
+        if not pos then return nil end
+        local lo = tonumber(minUp) or 31
+        local hi = tonumber(maxUp) or 37
+        local chosen = nil
+        local h = lo
+        while h <= hi do
+            local cand = Vector3.new(pos.X, pos.Y + h, pos.Z)
+            local blocked = false
+            local okHits, hits = pcall(function()
+                return workspace:GetPartBoundsInBox(
+                    CFrame.new(cand + Vector3.new(0, 1.2, 0)), Vector3.new(3.2, 6.4, 3.2))
+            end)
+            if okHits and type(hits) == "table" then
+                for _, part in ipairs(hits) do
+                    if part:IsA("BasePart") and part.CanCollide and part.CanQuery then
+                        blocked = true
+                        break
+                    end
+                end
+            end
+            if not blocked then chosen = cand break end
+            h += 3
+        end
+        if not chosen then chosen = Vector3.new(pos.X, pos.Y + hi, pos.Z) end
+        local cf = CFrame.new(chosen)
+        local c = LP.Character
+        if c then
+            pcall(function() c:PivotTo(cf) end)
+            local hr = c:FindFirstChild("HumanoidRootPart")
+            if hr then
+                hr.AssemblyLinearVelocity = Vector3.zero
+                hr.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+        S.pin(cf)
+        return cf
+    end
+
     function S.safeZone()
         S.unpin()
         local c = LP.Character
@@ -4697,8 +4739,11 @@ local function crackVaultDoor(door, maxTries)
         -- запасной путь: бросок TNT в дверь
         if not alive() then return false end
         if FS.stealth and FS.stealth.isEnabled() then
-            -- скрытно: под картой под дверью, TNT летит в дверь
-            FS.stealth.hideAt(pos, 14)
+            -- Замораживаемся в открытом воздухе НАД дверью (вне радиуса взрыва TNT):
+            -- старый hideAt(pos,14) клал персонажа внутрь тротуара/под карту,
+            -- и взрыв TNT сдувал его в бездну (смерть).
+            local frozenCf = FS.stealth.freezeAirSafe and FS.stealth.freezeAirSafe(pos, 31, 37)
+            if not frozenCf then FS.stealth.hideAt(pos, 14) end
             task.wait(0.5)
         else
             TP.go(pos, { offset = 12 })
@@ -8139,6 +8184,14 @@ FS.autoFarmTick = function()
         return true
     end
 
+    -- 0.61: авто-аирдропы (Airdrop Marker / Santa Signal):
+    -- сразу бросаем маркеры/сигналы и лутаем Santadrop/Airdrop, пока они
+    -- не исчезли (раньше шаг стоял в самом конце и почти никогда не выполнялся)
+    if FS.airdropAutoStep and FS.airdropAutoStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
     -- 2..4: банк -> ювелирка -> сейфы -> treasure map -> деньги -> печеньки
     for _, cyc in ipairs(CYCLES) do
         if cfg[cyc.key] and cyc.check() then
@@ -8161,13 +8214,6 @@ FS.autoFarmTick = function()
         if christmasIdleStep() then
             return true
         end
-    end
-
-    -- Самый низкий приоритет: авто-аирдропы (лот через InputHoldBegin 10с,
-    -- прерывается при любом другом действии)
-    if FS.airdropAutoStep and FS.airdropAutoStep() then
-        if christmasAutoTick then christmasAutoTick() end
-        return true
     end
 
     -- бездействие: сначала докупаем TNT до 5, потом сидим на точке лечения
@@ -8547,6 +8593,15 @@ task.spawn(function()
             end
         end
         if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+        -- не прыгаем, пока не вылутаем активный Santadrop/Airdrop (до 55 c)
+        if FS.airdropLootPending and cfg.autoAirdrop then
+            local airdropDeadline = os.clock() + 55
+            while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
+                and os.clock() < airdropDeadline and FS.airdropLootPending() do
+                local did = hopTickOnce()
+                task.wait(did and 0.25 or 0.5)
+            end
+        end
         print("[LeanHub] hop-цикл: прыжок на новый сервер")
         doServerHop()
         task.wait(2)
@@ -9177,44 +9232,11 @@ do
         st.models = st.models or setmetatable({}, { __mode = "k" })
         local now = os.clock()
 
-        -- Любое другое действие, которое нужно сделать прямо сейчас:
-        -- 10-секундный hold Collect Airdrop должен немедленно прерваться.
+        -- Hold Collect Airdrop (10 c) нельзя прерывать обычными циклами/избранным:
+        -- иначе аирдроп (особенно Santadrop по Santa Signal) вообще не лутается.
+        -- Прерываем только при смерти / низком HP.
         local function otherActionPending()
             if stopped or dead() or healthLow() then return true end
-            if FS.hasActionableKeycardDoor and FS.hasActionableKeycardDoor() then return true end
-            if cfg.independentFavorites then
-                local brFolder = workspace:FindFirstChild("BankRobbery")
-                local bankLocked = brFolder ~= nil and brFolder:FindFirstChild("VaultDoor") ~= nil
-                for _, entry in ipairs(collectFavorites(true)) do
-                    if (skipUntil[entry.model] or 0) <= os.clock() then
-                        local inLockedBank = bankLocked and brFolder and entry.model:IsDescendantOf(brFolder)
-                        if not inLockedBank then return true end
-                    end
-                end
-            end
-            if (cfg.autoFav or XMAS_TEMP_FAV.gems or XMAS_TEMP_FAV.rings) and favAvailable() then return true end
-            if FS.autoStoreGemsAvailable and FS.autoStoreGemsAvailable() then return true end
-            if FS.gemCabinetPending and FS.gemCabinetPending() then return true end
-            if FS.christmasIdleActionable and FS.christmasIdleActionable() then return true end
-            if cfg.autoCases then
-                local stc = FS.autoCasesState
-                if not stc or os.clock() >= (stc.nextAt or 0) then
-                    local reserve = math.max(0, tonumber(cfg.autoCasesReserve) or 30000)
-                    local minPrice = nil
-                    local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
-                    for _, c in ipairs(FS.autoCaseList or {}) do
-                        if picks[c.key] and (tonumber(c.price) or 0) > 0 then
-                            if not minPrice or c.price < minPrice then minPrice = c.price end
-                        end
-                    end
-                    if minPrice and money() >= reserve + minPrice then return true end
-                end
-            end
-            if CYCLES then
-                for _, cyc in ipairs(CYCLES) do
-                    if cfg[cyc.key] and cyc.check() then return true end
-                end
-            end
             return false
         end
 
@@ -9266,11 +9288,20 @@ do
             if maxDist <= 0 then maxDist = 10 end
             local dist = (myPos - ppos).Magnitude
             local moved = false
-            if dist > maxDist + 1 then
+            local standFb = nil
+            if type(FS.findPickupStandPos) == "function" then
+                local okFb, fb = pcall(FS.findPickupStandPos, model, ppos, prompt)
+                if okFb and fb then standFb = fb end
+            end
+            if dist > maxDist + 1 or standFb then
                 if FS.stealth and FS.stealth.isEnabled() then
-                    FS.stealth.hideAt(ppos, 5)
+                    if standFb and type(FS.movePinnedTo) == "function" then
+                        FS.movePinnedTo(standFb)
+                    else
+                        FS.stealth.hideAt(ppos, 5)
+                    end
                 else
-                    TP.go(ppos, { offset = 5 })
+                    if standFb then TP.go(standFb, { up = 0 }) else TP.go(ppos, { offset = 5 }) end
                 end
                 moved = true
                 task.wait(0.55)
@@ -9389,8 +9420,31 @@ do
                             "ammo=", tostring(info.ammoBefore), "ctx=", FS.dbgContext())
                     end
                 end
-                st.nextThrowAt = os.clock() + 1.0
+                -- не бросаем следующие маркеры, пока первый аирдроп ещё не
+                -- приземлился/лутается (Santadrop требует до 4 сборов)
+                st.nextThrowAt = os.clock() + 30
                 return true
+            end
+        end
+        return false
+    end
+
+    -- Есть ли ещё не вылутанный/не обработанный аирдроп (для задержки хопа).
+    FS.airdropLootPending = function()
+        if not cfg.autoAirdrop or stopped or dead() then return false end
+        local gameFolder = workspace:FindFirstChild("Game")
+        local ap = gameFolder and gameFolder:FindFirstChild("Airdrops")
+        if not ap then return false end
+        local st = FS.airdropState
+        local models = type(st) == "table" and st.models or nil
+        for _, model in ipairs(ap:GetChildren()) do
+            local ms = models and models[model]
+            if not (ms and ms.done) then
+                for _, d in ipairs(model:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled then
+                        return true
+                    end
+                end
             end
         end
         return false
