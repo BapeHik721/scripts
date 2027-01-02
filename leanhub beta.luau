@@ -3725,7 +3725,7 @@ do
     -- Реворк инвентаря (v3item, новая система Backpack/ItemAction):
     -- кнопка "Use"/"Throw" (InventoryGestures.bindItemUse) для Consumable вызывает
     -- itemFuncs[consumableType](controller, "use", Enum.UserInputState.End, input),
-    -- а для Throwable — controller:heartbeat(...) + controller.throw(controller).
+    -- а для Throwable — parabolicBeam:SetOrigin/SetTarget/SetDistance/Step + controller:throw(character.RightHand).
     -- Используем тот же путь: Present открывается через openPresent(guid, stackAmmo),
     -- Throwable бросается через parabolicBeam + controller.throw (штатный throwItem).
     local consumableFuncs = {}
@@ -3878,11 +3878,11 @@ do
         if not okBeam then
             return false, "parabolicBeam: " .. tostring(beamErr), info
         end
-        -- В новом Throwable-контроллере throw(instance) требует RightHand персонажа:
-        -- внутри проверка `instance.Parent == a1.character`. Передача ctrl даёт
-        -- мгновенный return без FireServer("throwItem") и без расхода патрона.
+        -- Throwable-контроллер хранит модуль throw как функцию (a1=self, instance=hand):
+        -- вызывать нужно ТОЛЬКО как метод `ctrl:throw(hand)`. Вызов `ctrl.throw(hand)`
+        -- передаёт RightHand в a1 -> ошибка `_itemLifecycle is not a valid member of RightHand`.
         local okThrow, throwErr = pcall(function()
-            ctrl.throw(hand)
+            ctrl:throw(hand)
         end)
         if not okThrow then
             return false, "throw: " .. tostring(throwErr), info
