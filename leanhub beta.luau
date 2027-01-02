@@ -146,14 +146,6 @@ end
 -- ссылка на этот файл в GitHub (для копируемых лоадстрингов)
 local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub%20beta.luau"
 
--- raw.githubusercontent.com кешируется (5 мин), поэтому в loadstring-ссылки
--- добавляем уникальный query-параметр, иначе после хопа/реинжекта грузится
--- старая версия скрипта из кеша Roblox.
-local function cacheBustedUrl(url)
-    local u = tostring(url)
-    return u .. (u:find("?", 1, true) and "&" or "?") .. "t=" .. tostring(os.time())
-end
-
 ---------------------------------------------------------------------------
 -- Локализация (русский / английский)
 ---------------------------------------------------------------------------
@@ -4353,7 +4345,7 @@ end
 ---------------------------------------------------------------------------
 
 -- Позиция промпта для наведения камеры при hold>0.
-local function promptWorldPosSafe(prompt)
+FS._promptWorldPosSafe = function(prompt)
     local parent = prompt and prompt.Parent
     if not parent then return nil end
     if parent:IsA("BasePart") then return parent.Position end
@@ -4366,7 +4358,7 @@ end
 
 -- Временно переводит камеру в Scriptable и наводит на цель, чтобы движок
 -- гарантированно показал промпт (PromptShown) даже в скрытном режиме.
-local function aimPromptCamera(targetPos)
+FS._aimPromptCamera = function(targetPos)
     local cam = workspace.CurrentCamera
     if not cam then return nil end
     local prev = cam.CameraType
@@ -4386,7 +4378,7 @@ local function aimPromptCamera(targetPos)
     return prev or Enum.CameraType.Custom
 end
 
-local function restorePromptCamera(prev)
+FS._restorePromptCamera = function(prev)
     pcall(function()
         local cam = workspace.CurrentCamera
         if cam then cam.CameraType = prev or Enum.CameraType.Custom end
@@ -4402,8 +4394,8 @@ firePrompt = function(prompt, opts)
         -- Рабочий обход: InputHoldBegin + ожидание полного HoldDuration
         -- (движок сам шлёт Triggered по завершении удержания).
         if prompt.Enabled == false then return false end
-        local targetPos = promptWorldPosSafe(prompt)
-        local prevCam = aimPromptCamera(targetPos)
+        local targetPos = FS._promptWorldPosSafe(prompt)
+        local prevCam = FS._aimPromptCamera(targetPos)
         local wasEnabled = prompt.Enabled
         pcall(function() prompt.Enabled = false end)
         task.wait(0.06)
@@ -4427,7 +4419,7 @@ firePrompt = function(prompt, opts)
         if prompt.Parent and wasEnabled == false then
             pcall(function() prompt.Enabled = false end)
         end
-        restorePromptCamera(prevCam)
+        FS._restorePromptCamera(prevCam)
         return ok and not aborted
     end
     local ok = pcall(function()
@@ -8442,7 +8434,8 @@ local function buildSpyLoaderLines()
         string.format("  webhookUrl = %q, notifySecret = %q,",
             tostring(url), tostring(secret)),
         "}",
-        string.format("loadstring(game:HttpGet(%q))()", cacheBustedUrl(OHIO_LOADSTRING_URL)),
+        -- raw.githubusercontent.com кешируется (5 мин) — уникальный query-параметр
+        string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL .. "?t=" .. tostring(os.time())),
     }
 end
 
@@ -10253,7 +10246,7 @@ local function buildHopCopyText()
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
-        string.format("loadstring(game:HttpGet(%q))()", cacheBustedUrl(HOP_LOADSTRING_URL)),
+        string.format("loadstring(game:HttpGet(%q))()", HOP_LOADSTRING_URL .. "?t=" .. tostring(os.time())),
     }
     return table.concat(lines, "\n")
 end
@@ -10606,7 +10599,7 @@ Tabs.PlayerSpy:AddButton({
             string.format("  webhookUrl = %q, notifySecret = %q,",
                 tostring(cfg.webhookUrl or ""), tostring(cfg.notifySecret or "")),
             "}",
-            string.format("loadstring(game:HttpGet(%q))()", cacheBustedUrl(OHIO_LOADSTRING_URL)),
+            string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL .. "?t=" .. tostring(os.time())),
         }
         local text = table.concat(lines, "\n")
         local ok = false
@@ -11423,7 +11416,7 @@ end
 -- (тем же способом, что и Santa Hat: сетка свободных мест на полу).
 -- ---------------------------------------------------------------------------
 
-local function getMyHousePartsForFurniture()
+FS.getMyHousePartsForFurniture = function()
     local plots = workspace:FindFirstChild("HousingPlots")
     if not plots then return nil end
     for _, zz in ipairs(plots:GetChildren()) do
@@ -11453,8 +11446,8 @@ local function getMyHousePartsForFurniture()
     return nil
 end
 
-local function placeOwnedFurnitureAtHome(furnName)
-    local hp = getMyHousePartsForFurniture()
+FS.placeOwnedFurnitureAtHome = function(furnName)
+    local hp = FS.getMyHousePartsForFurniture()
     if not hp then return false, "no_house" end
     local houseModel, floor = hp.houseModel, hp.floor
     local extX, extY, extZ = 2.4, 1.5, 2.4
@@ -11540,7 +11533,7 @@ local function placeOwnedFurnitureAtHome(furnName)
     return false, tostring(placed)
 end
 
-local function countPlacedFurniture(houseModel, furnName)
+FS.countPlacedFurniture = function(houseModel, furnName)
     local n = 0
     local folder = houseModel and houseModel:FindFirstChild("Furniture")
     if not folder then return 0 end
@@ -11552,7 +11545,7 @@ local function countPlacedFurniture(houseModel, furnName)
     return n
 end
 
-local function gemCabinetCostAndLimit()
+FS.gemCabinetCostAndLimit = function()
     local ok, defs = pcall(function()
         return require(rs.devv).load("furniture")
     end)
@@ -11569,7 +11562,7 @@ FS.gemCabinetPending = function()
     if os.clock() < (st.nextAt or 0) then return false end
     if st.pendingPlace then return true end
     if st.canBuyIfMoney then
-        local cost = gemCabinetCostAndLimit()
+        local cost = FS.gemCabinetCostAndLimit()
         if money() >= cost then return true end
     end
     return false
@@ -11586,8 +11579,8 @@ FS.gemCabinetStep = function()
     local now = os.clock()
     if now < (st.nextAt or 0) then return false end
 
-    local cost, limit = gemCabinetCostAndLimit()
-    local hp = getMyHousePartsForFurniture()
+    local cost, limit = FS.gemCabinetCostAndLimit()
+    local hp = FS.getMyHousePartsForFurniture()
     if not hp then
         st.canBuyIfMoney = false
         st.pendingPlace = false
@@ -11602,7 +11595,7 @@ FS.gemCabinetStep = function()
         return false
     end
     local owned = tonumber(hd.furniture and hd.furniture.GemCabinet or 0) or 0
-    local placed = countPlacedFurniture(hp.houseModel, "GemCabinet")
+    local placed = FS.countPlacedFurniture(hp.houseModel, "GemCabinet")
     st.owned = owned
     st.placed = placed
 
@@ -11610,7 +11603,7 @@ FS.gemCabinetStep = function()
     if placed < owned then
         st.pendingPlace = true
         st.canBuyIfMoney = false
-        local okPlace, res = placeOwnedFurnitureAtHome("GemCabinet")
+        local okPlace, res = FS.placeOwnedFurnitureAtHome("GemCabinet")
         if okPlace then
             st.pendingPlace = false
             st.nextAt = os.clock() + 0.8
