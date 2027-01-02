@@ -8557,6 +8557,26 @@ end)
 -- PlayerSpy: серверхоп по серверам и поиск заданных игроков
 ---------------------------------------------------------------------------
 
+-- raw main у GitHub кешируется на ~5 минут; для загрузчиков берём актуальный
+-- commit SHA через API и пинним raw-ссылку на него (fallback — raw main).
+FS.resolveLoaderUrl = function()
+    local ts = tostring(os.time())
+    local okApi, body = pcall(function()
+        return game:HttpGet("https://api.github.com/repos/BapeHik721/scripts/git/ref/heads/main?t=" .. ts)
+    end)
+    if okApi and type(body) == "string" and body ~= "" then
+        local okj, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(body)
+        end)
+        local sha = okj and type(data) == "table" and type(data.object) == "table"
+            and data.object.sha or nil
+        if type(sha) == "string" and sha:match("^[0-9a-fA-F]+$") then
+            return "https://raw.githubusercontent.com/BapeHik721/scripts/" .. sha .. "/leanhub%20beta.luau"
+        end
+    end
+    return OHIO_LOADSTRING_URL .. "?t=" .. ts
+end
+
 local function buildSpyLoaderLines()
     local names = {}
     for _, tg in ipairs(spyCfg.targets) do
@@ -8577,8 +8597,7 @@ local function buildSpyLoaderLines()
         string.format("  webhookUrl = %q, notifySecret = %q,",
             tostring(url), tostring(secret)),
         "}",
-        -- raw.githubusercontent.com кешируется (5 мин) — уникальный query-параметр
-        string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL .. "?t=" .. tostring(os.time())),
+        string.format("loadstring(game:HttpGet(%q))()", FS.resolveLoaderUrl()),
     }
 end
 
@@ -10389,7 +10408,7 @@ local function buildHopCopyText()
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
-        string.format("loadstring(game:HttpGet(%q))()", HOP_LOADSTRING_URL .. "?t=" .. tostring(os.time())),
+        string.format("loadstring(game:HttpGet(%q))()", FS.resolveLoaderUrl()),
     }
     return table.concat(lines, "\n")
 end
@@ -10742,7 +10761,7 @@ Tabs.PlayerSpy:AddButton({
             string.format("  webhookUrl = %q, notifySecret = %q,",
                 tostring(cfg.webhookUrl or ""), tostring(cfg.notifySecret or "")),
             "}",
-            string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL .. "?t=" .. tostring(os.time())),
+            string.format("loadstring(game:HttpGet(%q))()", FS.resolveLoaderUrl()),
         }
         local text = table.concat(lines, "\n")
         local ok = false
