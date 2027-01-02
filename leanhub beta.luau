@@ -3417,6 +3417,17 @@ FS.findPickupStandPos = function(model, pos, prompt)
     pcall(function() rp.RespectCanCollide = true end)
     local under = pos - Vector3.new(0, 5, 0)
 
+    -- Если из скрытой позиции под предметом луч до промпта не перекрыт,
+    -- остаёмся под картой (не палимся). Меняем позицию только когда
+    -- перекрытие реально мешает серверу принять PromptTriggered.
+    do
+        local eye = under + headOffset
+        local d = target - eye
+        if d.Magnitude < 0.05 or workspace:Raycast(eye, d, rp) == nil then
+            return nil
+        end
+    end
+
     local function withinRange(hrp)
         local eye = hrp + headOffset
         local d = target - eye
