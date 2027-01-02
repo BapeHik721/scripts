@@ -44,62 +44,70 @@ do
             conns = {},
         }
         genv0.__OhioInstantPrompts = P
-
-        local function updatePrompt(prompt)
-            if P.active then
-                if P.originals[prompt] == nil then
-                    P.originals[prompt] = prompt.HoldDuration
-                end
-                prompt.HoldDuration = 0
-                if P.origRange[prompt] == nil then
-                    P.origRange[prompt] = prompt.MaxActivationDistance
-                end
-                if prompt.MaxActivationDistance < 20 then
-                    prompt.MaxActivationDistance = 20
-                end
-                if P.origLos[prompt] == nil then
-                    P.origLos[prompt] = prompt.RequiresLineOfSight
-                end
-                prompt.RequiresLineOfSight = false
-            elseif P.originals[prompt] ~= nil then
-                prompt.HoldDuration = P.originals[prompt]
-                P.originals[prompt] = nil
-                if P.origRange[prompt] ~= nil then
-                    prompt.MaxActivationDistance = P.origRange[prompt]
-                    P.origRange[prompt] = nil
-                end
-                if P.origLos[prompt] ~= nil then
-                    prompt.RequiresLineOfSight = P.origLos[prompt]
-                    P.origLos[prompt] = nil
-                end
-            end
-        end
-
-        P.update = updatePrompt
-        P.applyAll = function()
-            for _, v in ipairs(workspace:GetDescendants()) do
-                if v:IsA("ProximityPrompt") then
-                    pcall(updatePrompt, v)
-                end
-            end
-            print("[LeanHub] Instant Prompts + 20 studs через стены: ON")
-        end
-
-        table.insert(P.conns, workspace.DescendantAdded:Connect(function(v)
-            if v:IsA("ProximityPrompt") and P.active then
-                task.defer(pcall, updatePrompt, v)
-            end
-        end))
-
-        -- первичный скан в фоне, чтобы не задерживать загрузку меню
-        task.spawn(P.applyAll)
-    else
-        -- повторный инжект в том же клиенте: применяем новые настройки ко всем промптам
-        P.active = true
-        if P.update then
-            task.spawn(P.applyAll)
+    end
+    P.originals = type(P.originals) == "table" and P.originals or setmetatable({}, { __mode = "k" })
+    P.origRange = type(P.origRange) == "table" and P.origRange or setmetatable({}, { __mode = "k" })
+    P.origLos = type(P.origLos) == "table" and P.origLos or setmetatable({}, { __mode = "k" })
+    if type(P.conns) == "table" then
+        for _, c in ipairs(P.conns) do
+            pcall(function() c:Disconnect() end)
         end
     end
+    P.conns = {}
+
+    local function updatePrompt(prompt)
+        if P.active then
+            if P.originals[prompt] == nil then
+                P.originals[prompt] = prompt.HoldDuration
+            end
+            -- ВАЖНО: HoldDuration не зануляем — сервер проверяет реальное время
+            -- удержания; возвращаем исходное значение (в т.ч. после старого патча).
+            if P.originals[prompt] ~= nil then
+                prompt.HoldDuration = P.originals[prompt]
+            end
+            if P.origRange[prompt] == nil then
+                P.origRange[prompt] = prompt.MaxActivationDistance
+            end
+            if prompt.MaxActivationDistance < 20 then
+                prompt.MaxActivationDistance = 20
+            end
+            if P.origLos[prompt] == nil then
+                P.origLos[prompt] = prompt.RequiresLineOfSight
+            end
+            prompt.RequiresLineOfSight = false
+        elseif P.originals[prompt] ~= nil then
+            prompt.HoldDuration = P.originals[prompt]
+            P.originals[prompt] = nil
+            if P.origRange[prompt] ~= nil then
+                prompt.MaxActivationDistance = P.origRange[prompt]
+                P.origRange[prompt] = nil
+            end
+            if P.origLos[prompt] ~= nil then
+                prompt.RequiresLineOfSight = P.origLos[prompt]
+                P.origLos[prompt] = nil
+            end
+        end
+    end
+
+    P.update = updatePrompt
+    P.applyAll = function()
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v:IsA("ProximityPrompt") then
+                pcall(updatePrompt, v)
+            end
+        end
+        print("[LeanHub] Prompt range + 20 studs через стены: ON (HoldDuration сохранён)")
+    end
+
+    P.active = true
+    table.insert(P.conns, workspace.DescendantAdded:Connect(function(v)
+        if v:IsA("ProximityPrompt") and P.active then
+            task.defer(pcall, updatePrompt, v)
+        end
+    end))
+
+    -- первичный скан в фоне, чтобы не задерживать загрузку меню
+    task.spawn(P.applyAll)
 end
 
 ---------------------------------------------------------------------------
@@ -208,8 +216,10 @@ local EN = {
     ["Главный выключатель (все циклы)"] = "Master switch (all cycles)",
     ["Банк"] = "Bank",
     ["Деньги, хранилище (TNT), лут"] = "Money, vault (TNT), loot",
-    ["Сейфы и сундуки"] = "Safes and chests",
-    ["Отмычки покупаются сами"] = "Lockpicks are bought automatically",
+    ["Сундуки"] = "Chests",
+    ["Только сундуки (LargeChest/SmallChest); сейфы отключены"] = "Chests only (LargeChest/SmallChest); safes are disabled",
+    ["Авто-покупка Gem Cabinet"] = "Auto-buy Gem Cabinet",
+    ["Покупать Gem Cabinet при накоплении $ и ставить дома (как Santa Hat)"] = "Buy Gem Cabinet as money accumulates and place it at home (like Santa Hat)",
     ["Деньги с пола"] = "Money from the floor",
     ["Пачки дороже суммы ниже"] = "Bundles above the amount below",
     ["Мин. сумма пачки"] = "Min. bundle amount",
@@ -253,8 +263,8 @@ local EN = {
     ["Одноцикловый проход: банк → сейфы → избранное на N секунд (таймер на паузе при банке/низком HP) → хоп на сервер, которого не было ≥10 минут. Кнопка ниже копирует лоадстринг с GitHub + конфиг; на новом сервере интерфейс не включается."] = "Single-cycle pass: bank → safes → favorites for N seconds (timer pauses while banking/low HP) → hop to a server not visited for ≥10 minutes. The button below copies the GitHub loadstring + config; the UI is not loaded on the new server.",
     ["Брать: банк"] = "Take: bank",
     ["Вскрытие и деньги банка"] = "Vault cracking and bank money",
-    ["Брать: сейфы"] = "Take: safes",
-    ["Все сейфы на входе в фазу"] = "All safes present at phase start",
+    ["Брать: сундуки"] = "Take: chests",
+    ["Сундуки на входе в фазу"] = "Chests present at phase start",
     ["Брать: деньги с пола"] = "Take: floor money",
     ["Пачки дороже «Мин. сумма пачки»"] = "Bundles above \"Min. bundle amount\"",
     ["Брать: избранное"] = "Take: favorites",
@@ -523,13 +533,14 @@ end
 -- favSet при этом не меняется — временные галочки живут только в памяти.
 local XMAS_TEMP_FAV = { gems = false, rings = false }
 
--- все ценные предметы из ювелирки (не кольца) — для квеста gems
+-- Квесты Christmas «Rob Gems» / «Rob Rings» засчитывают только настоящие
+-- гемы (subtype=gem) и кольца (6 именованных Ring-предметов).
+-- Временное рождественское избранное берёт их из наземных ItemPickup
+-- (промпт Grab), а не из витрин GemRobbery.
 local XMAS_GEM_NAMES = {}
 for _, nm in ipairs({
-    "Amethyst", "Amethyst Ore", "Anti Matter Gem", "Blue Seashell", "Dark Matter Gem",
-    "Diamond", "Diamond Ore", "Emerald", "Emerald Ore", "Gold Bar", "Gold Crown", "Gold Cup",
-    "Gold Ore", "Pearl Necklace", "Purple Seashell", "Rollie", "Ruby", "Ruby Ore",
-    "Sapphire", "Sapphire Ore", "Seashell", "Topaz", "Topaz Ore", "Void Gem", "Void Ore", "Watch",
+    "Amethyst", "Anti Matter Gem", "Dark Matter Gem", "Diamond", "Emerald",
+    "Ruby", "Sapphire", "Topaz", "Void Gem",
 }) do
     XMAS_GEM_NAMES[norm(nm)] = true
 end
@@ -548,19 +559,19 @@ end
 
 local function isChristmasRingName(name)
     if not XMAS_TEMP_FAV.rings then return false end
-    local n = norm(name)
-    return XMAS_RING_NAMES[n] == true or n:sub(-4) == "ring"
+    return XMAS_RING_NAMES[norm(name)] == true
 end
 
 local function isChristmasTempFavorite(name, model)
-    -- «You stole the <name>!» гейм пишет только за предметы, которые реально
-    -- лежат в витринах GemRobbery и забираются промптом Steal. Поэтому временное
-    -- рождественское избранное действует только на эти модели (а не на все
-    -- гемы/кольца в мире, домах или на полу).
+    -- Временное рождественское избранное действует только на ItemPickup
+    -- (промпт Grab, hold=0): подбор таких гемов/колец увеличивает счётчик
+    -- квестов gems/rings. Витрины GemRobbery временно не лутаем — оттуда
+    -- берём только постоянные избранные предметы (через InputHoldBegin).
     if not model then return false end
-    local gr = workspace:FindFirstChild("GemRobbery")
-    local jc = gr and gr:FindFirstChild("JewelryCases")
-    if not (jc and model:IsDescendantOf(jc)) then return false end
+    local gameFolder = workspace:FindFirstChild("Game")
+    local entities = gameFolder and gameFolder:FindFirstChild("Entities")
+    local pickups = entities and entities:FindFirstChild("ItemPickup")
+    if not (pickups and model:IsDescendantOf(pickups)) then return false end
     return isChristmasGemName(name) or isChristmasRingName(name)
 end
 
@@ -1141,6 +1152,7 @@ local cfg = {
     autoFav = false,    -- авто-сбор избранного (цикл 4)
     independentFavorites = true, -- независимый цикл избранных: постоянное избранное подбирается сразу, прерывая текущий цикл
     autoStoreGems = true, -- авто-складывание постоянных избранных гемов/колец в Gem Cabinet
+    autoGemCabinet = true, -- авто-покупка Gem Cabinet при накоплении $ и установка дома
     autoTeleport = true,-- телепорт к предмету при авто-сборе
     interval = 1,       -- как часто искать избранное, сек
 
@@ -1880,6 +1892,7 @@ local function applyHopConfig(t)
     if t.jewelry ~= nil then cfg.farmJewelry = t.jewelry == true end
     if t.treasure ~= nil then cfg.farmTreasureMap = t.treasure == true end
     if t.storeGems ~= nil then cfg.autoStoreGems = t.storeGems == true end
+    if t.gemCabinet ~= nil then cfg.autoGemCabinet = t.gemCabinet == true end
     if t.airdrop ~= nil then cfg.autoAirdrop = t.airdrop == true end
     if t.sellDealer ~= nil then cfg.autoSellDealer = t.sellDealer == true end
     if t.blockFarmOnFriends ~= nil then cfg.blockFarmOnFriends = t.blockFarmOnFriends == true end
@@ -2008,14 +2021,11 @@ local GEM_THROW_POS = Vector3.new(1710.67, 14.58, -725.85)  -- точка бро
 local LOWHP_RADIUS = 100    -- радиус подбора избранного у точки лечения
 local THROW_DIST = 40       -- throwDist у TNT
 
+-- Только сундуки (hold=0). Сейфы (hold=4: GoldJewelSafe/JewelSafe/SmallSafe/
+-- MediumSafe/LargeSafe) убраны из автофарма.
 local SAFE_FOLDERS = {
-    "GoldJewelSafe",
-    "JewelSafe",
     "LargeChest",
-    "LargeSafe",
-    "MediumSafe",
     "SmallChest",
-    "SmallSafe",
 }
 
 local LOOT_SKIP = {
@@ -4334,17 +4344,90 @@ end
 -- АВТОФАРМ: промпты (нажатие E)
 ---------------------------------------------------------------------------
 
-firePrompt = function(prompt)
+-- Позиция промпта для наведения камеры при hold>0.
+local function promptWorldPosSafe(prompt)
+    local parent = prompt and prompt.Parent
+    if not parent then return nil end
+    if parent:IsA("BasePart") then return parent.Position end
+    if parent:IsA("Attachment") then return parent.WorldPosition end
+    local ok, pos = pcall(function()
+        return parent:GetPivot().Position
+    end)
+    return ok and pos or nil
+end
+
+-- Временно переводит камеру в Scriptable и наводит на цель, чтобы движок
+-- гарантированно показал промпт (PromptShown) даже в скрытном режиме.
+local function aimPromptCamera(targetPos)
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+    local prev = cam.CameraType
+    if targetPos then
+        local ch = LP.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local camPos = cam.CFrame.Position
+        if hrp then
+            local to = targetPos - (hrp.Position + Vector3.new(0, 1.5, 0))
+            if to.Magnitude > 0.1 then
+                camPos = hrp.Position - to.Unit * 5 + Vector3.new(0, 1.5, 0)
+            end
+        end
+        pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
+        pcall(function() cam.CFrame = CFrame.lookAt(camPos, targetPos) end)
+    end
+    return prev or Enum.CameraType.Custom
+end
+
+local function restorePromptCamera(prev)
+    pcall(function()
+        local cam = workspace.CurrentCamera
+        if cam then cam.CameraType = prev or Enum.CameraType.Custom end
+    end)
+end
+
+firePrompt = function(prompt, opts)
     if not prompt then return false end
+    opts = opts or {}
+    local hold = tonumber(prompt.HoldDuration) or 0
+    if hold > 0 then
+        -- Новый фикс Ohio: fireproximityprompt на hold>0 сервер отклоняет.
+        -- Рабочий обход: InputHoldBegin + ожидание полного HoldDuration
+        -- (движок сам шлёт Triggered по завершении удержания).
+        if prompt.Enabled == false then return false end
+        local targetPos = promptWorldPosSafe(prompt)
+        local prevCam = aimPromptCamera(targetPos)
+        local wasEnabled = prompt.Enabled
+        pcall(function() prompt.Enabled = false end)
+        task.wait(0.06)
+        pcall(function() prompt.Enabled = true end)
+        task.wait(0.14)
+        local ok = pcall(function() prompt:InputHoldBegin() end)
+        local aborted = false
+        if ok then
+            local deadline = os.clock() + hold + (tonumber(opts.extraWait) or 0.3)
+            while os.clock() < deadline do
+                if opts.abort and opts.abort() then
+                    aborted = true
+                    break
+                end
+                task.wait(0.05)
+            end
+            if aborted then
+                pcall(function() prompt:InputHoldEnd() end)
+            end
+        end
+        if prompt.Parent and wasEnabled == false then
+            pcall(function() prompt.Enabled = false end)
+        end
+        restorePromptCamera(prevCam)
+        return ok and not aborted
+    end
     local ok = pcall(function()
         fireproximityprompt(prompt)
     end)
     if not ok then
         pcall(function()
             prompt:InputHoldBegin()
-            if (prompt.HoldDuration or 0) > 0 then
-                task.wait(prompt.HoldDuration)
-            end
             prompt:InputHoldEnd()
         end)
     end
@@ -4797,32 +4880,6 @@ local function safeStep()
     local modelName = tostring(entry.model.Name)
     local failCount = FS.safeFailCount[entry.model] or 0
 
-    -- отмычки: покупаем одну, если ни одной нет
-    if countOwned("Lockpick") < 1 then
-        print("[LeanHub] нет отмычек — покупаю")
-        FS.dbg("SAFE", "no lockpick, buying", "safe=", modelName, "ctx=", FS.dbgContext())
-        Buyer.ensure("Lockpick", 1)
-        if countOwned("Lockpick") < 1 then
-            FS.safeCd[entry.model] = os.clock() + 20
-            FS.dbg("SAFE", "buy lockpick FAILED", "safe=", modelName,
-                "ctx=", FS.dbgContext(), FS.dbgInvSummary())
-            return
-        end
-    end
-
-    -- на всякий случай берём отмычку в руку (промпт «Requires Lockpick»)
-    if inv and inv.items then
-        for g, it in pairs(inv.items) do
-            if it and it.name == "Lockpick" then
-                if not it.equipped then
-                    pcall(function() inv.setEquipped(g) end)
-                    task.wait(0.25)
-                end
-                break
-            end
-        end
-    end
-
     -- целимся в часть с промптом (пивот модели может быть далеко от двери)
     local function promptPos(prompt)
         local parent = prompt.Parent
@@ -4925,7 +4982,7 @@ local function safeStep()
         FS.doneSafes[entry.model] = true
         FS.stats.safes += 1
         FS.safeFailCount[entry.model] = nil
-        print("[LeanHub] сейф/сундук открыт: " .. modelName)
+        print("[LeanHub] сундук открыт: " .. modelName)
         FS.dbg("SAFE", "OPENED", "safe=", modelName, "failsBefore=", failCount,
             "strategy=", usedVisible and "visible_fallback" or "stealth_under",
             "fired=", fired, "ctx=", FS.dbgContext())
@@ -7883,12 +7940,6 @@ FS.autoFarmTick = function()
         return true
     end
 
-    -- 0.52: авто-аирдропы (лут активных + Airdrop Marker / Santa Signal под ноги)
-    if FS.airdropAutoStep and FS.airdropAutoStep() then
-        if christmasAutoTick then christmasAutoTick() end
-        return true
-    end
-
     -- 0.54: авто-продажа дилеру (Black Market) без телепорта
     if FS.dealerSellStep and FS.dealerSellStep() then
         if christmasAutoTick then christmasAutoTick() end
@@ -7903,6 +7954,12 @@ FS.autoFarmTick = function()
 
     -- 0.57: раз в 10 секунд сканировать и открывать кейсы, которые уже есть у игрока
     if FS.openOwnedCasesStep and FS.openOwnedCasesStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
+    end
+
+    -- 0.59: авто-покупка Gem Cabinet при накоплении $ и установка дома
+    if FS.gemCabinetStep and FS.gemCabinetStep() then
         if christmasAutoTick then christmasAutoTick() end
         return true
     end
@@ -7922,8 +7979,8 @@ FS.autoFarmTick = function()
         end
     end
 
-    -- 6: избранное
-    if cfg.autoFav and favAvailable() then
+    -- 6: избранное (постоянное + временные рождественские гемы/кольца из ItemPickup)
+    if (cfg.autoFav or XMAS_TEMP_FAV.gems or XMAS_TEMP_FAV.rings) and favAvailable() then
         if christmasAutoTick then christmasAutoTick() end
         favStep()
         return true
@@ -7935,6 +7992,13 @@ FS.autoFarmTick = function()
         if christmasIdleStep() then
             return true
         end
+    end
+
+    -- Самый низкий приоритет: авто-аирдропы (лот через InputHoldBegin 10с,
+    -- прерывается при любом другом действии)
+    if FS.airdropAutoStep and FS.airdropAutoStep() then
+        if christmasAutoTick then christmasAutoTick() end
+        return true
     end
 
     -- бездействие: сначала докупаем TNT до 5, потом сидим на точке лечения
@@ -8924,6 +8988,47 @@ do
         st.models = st.models or setmetatable({}, { __mode = "k" })
         local now = os.clock()
 
+        -- Любое другое действие, которое нужно сделать прямо сейчас:
+        -- 10-секундный hold Collect Airdrop должен немедленно прерваться.
+        local function otherActionPending()
+            if stopped or dead() or healthLow() then return true end
+            if FS.hasActionableKeycardDoor and FS.hasActionableKeycardDoor() then return true end
+            if cfg.independentFavorites then
+                local brFolder = workspace:FindFirstChild("BankRobbery")
+                local bankLocked = brFolder ~= nil and brFolder:FindFirstChild("VaultDoor") ~= nil
+                for _, entry in ipairs(collectFavorites(true)) do
+                    if (skipUntil[entry.model] or 0) <= os.clock() then
+                        local inLockedBank = bankLocked and brFolder and entry.model:IsDescendantOf(brFolder)
+                        if not inLockedBank then return true end
+                    end
+                end
+            end
+            if (cfg.autoFav or XMAS_TEMP_FAV.gems or XMAS_TEMP_FAV.rings) and favAvailable() then return true end
+            if FS.autoStoreGemsAvailable and FS.autoStoreGemsAvailable() then return true end
+            if FS.gemCabinetPending and FS.gemCabinetPending() then return true end
+            if FS.christmasIdleActionable and FS.christmasIdleActionable() then return true end
+            if cfg.autoCases then
+                local stc = FS.autoCasesState
+                if not stc or os.clock() >= (stc.nextAt or 0) then
+                    local reserve = math.max(0, tonumber(cfg.autoCasesReserve) or 30000)
+                    local minPrice = nil
+                    local picks = type(cfg.autoCasesPick) == "table" and cfg.autoCasesPick or {}
+                    for _, c in ipairs(FS.autoCaseList or {}) do
+                        if picks[c.key] and (tonumber(c.price) or 0) > 0 then
+                            if not minPrice or c.price < minPrice then minPrice = c.price end
+                        end
+                    end
+                    if minPrice and money() >= reserve + minPrice then return true end
+                end
+            end
+            if CYCLES then
+                for _, cyc in ipairs(CYCLES) do
+                    if cfg[cyc.key] and cyc.check() then return true end
+                end
+            end
+            return false
+        end
+
         local function invSig()
             local cnt, ammo = 0, 0
             for _, it in pairs(inv.items or {}) do
@@ -8993,12 +9098,32 @@ do
                 return true
             end
             local before = invSig()
-            local ok, fired = pcall(function() firePrompt(prompt) end)
+            local interrupted = false
+            local okHold, fired = pcall(function()
+                return firePrompt(prompt, {
+                    extraWait = 0.3,
+                    abort = function()
+                        if otherActionPending() then
+                            interrupted = true
+                            return true
+                        end
+                        return false
+                    end,
+                })
+            end)
+            if interrupted then
+                if moved and FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
+                ms.nextAt = os.clock() + 0.2
+                FS.dbg("AIRDROP", "hold interrupted by other action", "model=", tostring(model.Name),
+                    "fires=", tostring(ms.fires), "ctx=", FS.dbgContext())
+                return true
+            end
             task.wait(0.45)
             local after = invSig()
             local promptAfter = activePrompt(model)
             local gone = (not model.Parent) or (promptAfter == nil)
             local changed = after ~= before
+            local ok = okHold and fired ~= false
             if moved and FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
             if changed or gone then
                 ms.fires += 1
@@ -9023,7 +9148,13 @@ do
         local gameFolder = workspace:FindFirstChild("Game")
         local ap = gameFolder and gameFolder:FindFirstChild("Airdrops")
         if ap and now >= (st.nextLootAt or 0) then
+            if #ap:GetChildren() > 0 and otherActionPending() then
+                return false
+            end
             for _, model in ipairs(ap:GetChildren()) do
+                if otherActionPending() then
+                    return false
+                end
                 if lootOne(model) then
                     st.nextLootAt = os.clock() + 0.35
                     return true
@@ -9352,9 +9483,19 @@ Tabs.AutoFarm:AddToggle("FarmJewelry", {
     end,
 })
 
+Tabs.AutoFarm:AddToggle("AutoGemCabinet", {
+    Title = "Авто-покупка Gem Cabinet",
+    Description = "Покупать Gem Cabinet при накоплении $ и ставить дома (как Santa Hat)",
+    Default = cfg.autoGemCabinet == true,
+    Callback = function(state)
+        cfg.autoGemCabinet = state
+        scheduleConfigSave(0.35)
+    end,
+})
+
 Tabs.AutoFarm:AddToggle("FarmSafe", {
-    Title = "Сейфы и сундуки",
-    Description = "Отмычки покупаются сами",
+    Title = "Сундуки",
+    Description = "Только сундуки (LargeChest/SmallChest); сейфы отключены",
     Default = cfg.farmSafe == true,
     Callback = function(state)
         cfg.farmSafe = state
@@ -9928,8 +10069,8 @@ Tabs.ServerHop:AddToggle("HopBank", {
 })
 
 Tabs.ServerHop:AddToggle("HopSafe", {
-    Title = "Брать: сейфы",
-    Description = "Все сейфы на входе в фазу",
+    Title = "Брать: сундуки",
+    Description = "Сундуки на входе в фазу",
     Default = hopUi.safes == true,
     Callback = function(state)
         hopUi.safes = state
@@ -10069,9 +10210,9 @@ local function buildHopCopyText()
             math.floor(cfg.hopMinAway or 10), math.floor(cfg.hopRetry or 20)
         ),
         string.format(
-            "  jewelry = %s, treasure = %s, storeGems = %s, airdrop = %s, sellDealer = %s, autoCases = %s, autoCasesReserve = %d, blockFarmOnFriends = %s,",
+            "  jewelry = %s, treasure = %s, storeGems = %s, gemCabinet = %s, airdrop = %s, sellDealer = %s, autoCases = %s, autoCasesReserve = %d, blockFarmOnFriends = %s,",
             tostring(cfg.farmJewelry == true), tostring(cfg.farmTreasureMap == true),
-            tostring(cfg.autoStoreGems == true), tostring(cfg.autoAirdrop == true),
+            tostring(cfg.autoStoreGems == true), tostring(cfg.autoGemCabinet == true), tostring(cfg.autoAirdrop == true),
             tostring(cfg.autoSellDealer == true), tostring(cfg.autoCases == true),
             math.floor(tonumber(cfg.autoCasesReserve) or 30000),
             tostring(cfg.blockFarmOnFriends ~= false)
@@ -11243,6 +11384,281 @@ local function christmasFurnitureStep(q)
     return true
 end
 
+-- ---------------------------------------------------------------------------
+-- Gem Cabinet: авто-покупка при накоплении денег и установка дома
+-- (тем же способом, что и Santa Hat: сетка свободных мест на полу).
+-- ---------------------------------------------------------------------------
+
+local function getMyHousePartsForFurniture()
+    local plots = workspace:FindFirstChild("HousingPlots")
+    if not plots then return nil end
+    for _, zz in ipairs(plots:GetChildren()) do
+        if zz:GetAttribute("owner") == LP.UserId then
+            local houseModel = zz:FindFirstChild("Building") and zz.Building:FindFirstChildOfClass("Model")
+            local inner = houseModel and houseModel:FindFirstChild("Model")
+            local floorFolder = inner and inner:FindFirstChild("Floor")
+            if not (houseModel and inner and floorFolder) then return nil end
+            local floor
+            for _, p in ipairs(floorFolder:GetChildren()) do
+                if p:IsA("BasePart") then
+                    if not floor or p.Size.X * p.Size.Z > floor.Size.X * floor.Size.Z then
+                        floor = p
+                    end
+                end
+            end
+            if not floor then return nil end
+            return {
+                zone = zz,
+                houseModel = houseModel,
+                inner = inner,
+                floorFolder = floorFolder,
+                floor = floor,
+            }
+        end
+    end
+    return nil
+end
+
+local function placeOwnedFurnitureAtHome(furnName)
+    local hp = getMyHousePartsForFurniture()
+    if not hp then return false, "no_house" end
+    local houseModel, floor = hp.houseModel, hp.floor
+    local extX, extY, extZ = 2.4, 1.5, 2.4
+    local okRM, rm = pcall(function()
+        return require(rs.devv).load("RetrieveModel")
+    end)
+    if okRM and type(rm) == "function" then
+        local okM, model = pcall(rm, furnName, "Furniture")
+        if okM and model and model.GetExtentsSize then
+            local okE, ext = pcall(function()
+                return model:GetExtentsSize()
+            end)
+            if okE and type(ext) == "Vector3" then
+                extX = math.max(2.4, ext.X + 0.4)
+                extY = math.max(0.5, ext.Y)
+                extZ = math.max(2.4, ext.Z + 0.4)
+            end
+        end
+    end
+    local furnFolder = houseModel:FindFirstChild("Furniture")
+    local existing = {}
+    if furnFolder then
+        for _, c in ipairs(furnFolder:GetChildren()) do
+            local pp = pivotPos(c)
+            if pp then table.insert(existing, pp) end
+        end
+    end
+    local topY = floor.Position.Y + floor.Size.Y / 2
+    local spot
+    local halfX = math.max(0, floor.Size.X / 2 - 2)
+    local halfZ = math.max(0, floor.Size.Z / 2 - 2)
+    local step = 3
+    local clearRadius = math.max(3, math.max(extX, extZ) / 2 + 1.0)
+    for lx = -halfX, halfX, step do
+        for lz = -halfZ, halfZ, step do
+            local p = floor.CFrame:PointToWorldSpace(Vector3.new(lx, floor.Size.Y / 2, lz))
+            local pos = Vector3.new(p.X, topY + extY / 2, p.Z)
+            local clear = true
+            for _, ep in ipairs(existing) do
+                local dx, dz = pos.X - ep.X, pos.Z - ep.Z
+                if dx * dx + dz * dz < clearRadius * clearRadius then
+                    clear = false
+                    break
+                end
+            end
+            if clear then
+                local hits = workspace:GetPartBoundsInBox(CFrame.new(pos), Vector3.new(extX, extY, extZ))
+                for _, part in ipairs(hits) do
+                    if part:IsA("BasePart") then
+                        local par = part.Parent
+                        if (furnFolder and part:IsDescendantOf(furnFolder))
+                            or (par and (par.Name == "InteriorWalls" or par.Name == "ExteriorWalls"
+                                or par.Name == "DoorFrame" or par.Name == "WindowFrame")) then
+                            clear = false
+                            break
+                        end
+                    end
+                end
+            end
+            if clear then
+                spot = pos
+                break
+            end
+        end
+        if spot then break end
+    end
+    if not spot then return false, "no_spot" end
+    if FS.stealth and FS.stealth.isEnabled() then
+        FS.stealth.hideAt(Vector3.new(spot.X, topY, spot.Z), 5)
+        task.wait(0.55)
+    else
+        TP.go(Vector3.new(spot.X, topY, spot.Z), { up = 2.5 })
+        task.wait(FS.jitter and FS.jitter(0.3, 0.18) or 0.3)
+    end
+    if stopped or dead() or healthLow() then return false, "abort" end
+    local cf = CFrame.new(spot.X, spot.Y, spot.Z)
+    local okP, placed = pcall(function()
+        return Signal.InvokeServer("placeFurniture", furnName, cf, 0, 0, 0)
+    end)
+    if okP and placed then
+        return true, spot
+    end
+    return false, tostring(placed)
+end
+
+local function countPlacedFurniture(houseModel, furnName)
+    local n = 0
+    local folder = houseModel and houseModel:FindFirstChild("Furniture")
+    if not folder then return 0 end
+    for _, c in ipairs(folder:GetChildren()) do
+        if c:IsA("Model") and tostring(c:GetAttribute("furnitureName") or "") == furnName then
+            n += 1
+        end
+    end
+    return n
+end
+
+local function gemCabinetCostAndLimit()
+    local ok, defs = pcall(function()
+        return require(rs.devv).load("furniture")
+    end)
+    local def = ok and type(defs) == "table" and defs.GemCabinet or nil
+    return tonumber(def and def.cost) or 6233, tonumber(def and def.limit) or 3
+end
+
+FS.gemCabinetState = FS.gemCabinetState or { nextAt = 0 }
+
+FS.gemCabinetPending = function()
+    if not cfg.autoGemCabinet then return false end
+    local st = FS.gemCabinetState
+    if type(st) ~= "table" then return false end
+    if st.pendingPlace then return true end
+    if st.canBuyIfMoney then
+        local cost = gemCabinetCostAndLimit()
+        if money() >= cost then return true end
+    end
+    return false
+end
+
+FS.gemCabinetStep = function()
+    if not cfg.autoGemCabinet then return false end
+    if stopped or dead() or not alive() then return false end
+    local st = FS.gemCabinetState
+    if type(st) ~= "table" then
+        st = { nextAt = 0 }
+        FS.gemCabinetState = st
+    end
+    local now = os.clock()
+    if now < (st.nextAt or 0) then return false end
+
+    local cost, limit = gemCabinetCostAndLimit()
+    local hp = getMyHousePartsForFurniture()
+    if not hp then
+        st.canBuyIfMoney = false
+        st.pendingPlace = false
+        st.nextAt = now + 3
+        return false
+    end
+    local okH, hd = pcall(function()
+        return Signal.InvokeServer("getHouseData")
+    end)
+    if not (okH and type(hd) == "table") then
+        st.nextAt = now + 2
+        return false
+    end
+    local owned = tonumber(hd.furniture and hd.furniture.GemCabinet or 0) or 0
+    local placed = countPlacedFurniture(hp.houseModel, "GemCabinet")
+    st.owned = owned
+    st.placed = placed
+
+    -- 1) сначала ставим уже купленные кабинеты
+    if placed < owned then
+        st.pendingPlace = true
+        st.canBuyIfMoney = false
+        local okPlace, res = placeOwnedFurnitureAtHome("GemCabinet")
+        if okPlace then
+            st.pendingPlace = false
+            st.nextAt = os.clock() + 0.8
+            local spotStr = type(res) == "Vector3"
+                and string.format("%.1f,%.1f,%.1f", res.X, res.Y, res.Z) or tostring(res)
+            print(string.format("[LeanHub] Gem Cabinet: поставлен дома (%d/%d)", placed + 1, owned))
+            FS.dbg("FURNITURE", "GemCabinet placed", "placed=", placed + 1, "owned=", owned,
+                "spot=", spotStr, "ctx=", FS.dbgContext())
+            return true
+        end
+        st.nextAt = os.clock() + 2
+        if not st.placeWarned then
+            st.placeWarned = true
+            print("[LeanHub] Gem Cabinet: не удалось поставить дома (" .. tostring(res) .. ")")
+            FS.dbg("FURNITURE", "GemCabinet place FAILED", "err=", tostring(res), "ctx=", FS.dbgContext())
+        end
+        return false
+    end
+    st.pendingPlace = false
+
+    -- 2) покупаем, если есть деньги и не достигнут лимит
+    if owned < limit then
+        st.canBuyIfMoney = true
+        if money() >= cost then
+            local fos = workspace:FindFirstChild("FurnitureOnSale")
+            local model = fos and fos:FindFirstChild("GemCabinet")
+            local part = model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true))
+            if part then
+                local pos = part.Position
+                if FS.stealth and FS.stealth.isEnabled() then
+                    FS.stealth.hideAt(pos, 5)
+                    task.wait(0.55)
+                else
+                    TP.go(pos, { offset = 4, face = pos, up = 1.5 })
+                    task.wait(0.15)
+                    if christmasAimCamera then christmasAimCamera(pos) end
+                end
+                st.nextAt = os.clock() + 0.9
+                if stopped or dead() or healthLow() then return true end
+                local okB, bought, ownedNow, limitErr = pcall(function()
+                    return Signal.InvokeServer("attemptPurchaseFurniture", "GemCabinet")
+                end)
+                if not okB then
+                    warn("[LeanHub] Gem Cabinet buy err: " .. tostring(bought))
+                    st.nextAt = os.clock() + 3
+                    return true
+                end
+                if limitErr ~= nil then
+                    print("[LeanHub] Gem Cabinet: лимит (" .. tostring(limitErr) .. ")")
+                    st.canBuyIfMoney = false
+                    st.nextAt = os.clock() + 60
+                    return true
+                end
+                if bought then
+                    print(string.format("[LeanHub] Gem Cabinet: куплен за $%d (owned %s)",
+                        math.floor(cost), tostring(ownedNow)))
+                    FS.dbg("FURNITURE", "GemCabinet bought", "cost=", cost, "owned=", tostring(ownedNow),
+                        "money=", FS.dbgMoney(), "ctx=", FS.dbgContext())
+                    st.nextAt = os.clock() + 0.7
+                    return true
+                end
+                if type(ownedNow) == "number" and ownedNow > owned then
+                    st.nextAt = os.clock() + 0.5
+                    return false
+                end
+                st.nextAt = os.clock() + 2
+                return false
+            end
+            st.nextAt = now + 3
+            if not st.dispWarned then
+                st.dispWarned = true
+                print("[LeanHub] Gem Cabinet: витрина FurnitureOnSale.GemCabinet не найдена")
+            end
+            return false
+        end
+        st.nextAt = now + 1
+        return false
+    end
+    st.canBuyIfMoney = false
+    st.nextAt = now + 5
+    return false
+end
+
 -- актуальные цели для банкоматов/подарков
 local function getChristmasAttackTargets(kind)
     local list = {}
@@ -11278,6 +11694,30 @@ local function getChristmasAttackTargets(kind)
     end
     table.sort(list, function(a, b) return a.model.Name < b.model.Name end)
     return list
+end
+
+-- Чистая проверка (без действий): есть ли сейчас рождественское действие,
+-- которое должен выполнить christmasIdleStep. Используется для прерывания
+-- низкоприоритетного удержания Collect Airdrop.
+FS.christmasIdleActionable = function()
+    if not cfg.christmasMode then return false end
+    local qCases = christmasFindActionable({ cases = true })
+    if qCases and money() >= (tonumber(qCases.requirement) or 0) * 10000 then
+        return true
+    end
+    local qFurn = christmasFindActionable({ furniture = true, christmasFurniture = true })
+    if qFurn and (qFurn.category == "christmasFurniture" or money() >= 128) then
+        local sig = tostring(qFurn.slot) .. ":" .. tostring(qFurn.attribute)
+        if XMAS_AUTO.furnSig ~= sig or XMAS_AUTO.furnStall < 2 then
+            return true
+        end
+    end
+    if christmasFindActionable({ atms = true, presents = true }) then
+        if #getChristmasAttackTargets("atms") > 0 or #getChristmasAttackTargets("presents") > 0 then
+            return true
+        end
+    end
+    return false
 end
 
 FS.findFistsItem = function()
@@ -11835,7 +12275,8 @@ local function christmasAnyOtherCyclePending()
             if cfg[cyc.key] and cyc.check() then return true end
         end
     end
-    if cfg.autoFav and favAvailable() then return true end
+    if FS.gemCabinetPending and FS.gemCabinetPending() then return true end
+    if (cfg.autoFav or XMAS_TEMP_FAV.gems or XMAS_TEMP_FAV.rings) and favAvailable() then return true end
     return false
 end
 
@@ -12860,6 +13301,7 @@ Tabs.Settings:AddButton({
         cfg.autoFav = false
         cfg.independentFavorites = true
         cfg.autoStoreGems = true
+        cfg.autoGemCabinet = true
         cfg.autoTeleport = true
         cfg.interval = 1
         cfg.farmBank = true
@@ -12951,6 +13393,7 @@ Tabs.Settings:AddButton({
         syncReset("AutoFavTeleport", true)
         syncReset("IndependentFavorites", true)
         syncReset("AutoStoreGems", true)
+        syncReset("AutoGemCabinet", true)
         syncReset("FarmBank", true)
         syncReset("FarmJewelry", true)
         syncReset("FarmSafe", true)
@@ -13055,6 +13498,7 @@ Tabs.Settings:AddButton({
         syncLoad("AutoFavTeleport", cfg.autoTeleport)
         syncLoad("IndependentFavorites", cfg.independentFavorites)
         syncLoad("AutoStoreGems", cfg.autoStoreGems)
+        syncLoad("AutoGemCabinet", cfg.autoGemCabinet ~= false)
         syncLoad("FarmBank", cfg.farmBank)
         syncLoad("FarmJewelry", cfg.farmJewelry)
         syncLoad("FarmSafe", cfg.farmSafe)
@@ -13157,6 +13601,7 @@ do
     syncOpt("AutoFavTeleport", src.autoTeleport)
     syncOpt("IndependentFavorites", src.independentFavorites)
     syncOpt("AutoStoreGems", src.autoStoreGems)
+    syncOpt("AutoGemCabinet", src.autoGemCabinet ~= false)
     syncOpt("FarmBank", src.farmBank)
     syncOpt("FarmJewelry", src.farmJewelry)
     syncOpt("FarmSafe", src.farmSafe)
