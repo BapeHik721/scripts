@@ -146,6 +146,14 @@ end
 -- ссылка на этот файл в GitHub (для копируемых лоадстрингов)
 local OHIO_LOADSTRING_URL = "https://raw.githubusercontent.com/BapeHik721/scripts/refs/heads/main/leanhub%20beta.luau"
 
+-- raw.githubusercontent.com кешируется (5 мин), поэтому в loadstring-ссылки
+-- добавляем уникальный query-параметр, иначе после хопа/реинжекта грузится
+-- старая версия скрипта из кеша Roblox.
+local function cacheBustedUrl(url)
+    local u = tostring(url)
+    return u .. (u:find("?", 1, true) and "&" or "?") .. "t=" .. tostring(os.time())
+end
+
 ---------------------------------------------------------------------------
 -- Локализация (русский / английский)
 ---------------------------------------------------------------------------
@@ -8434,7 +8442,7 @@ local function buildSpyLoaderLines()
         string.format("  webhookUrl = %q, notifySecret = %q,",
             tostring(url), tostring(secret)),
         "}",
-        string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL),
+        string.format("loadstring(game:HttpGet(%q))()", cacheBustedUrl(OHIO_LOADSTRING_URL)),
     }
 end
 
@@ -10245,7 +10253,7 @@ local function buildHopCopyText()
         ),
         "  items = {" .. table.concat(itemStrs, ", ") .. "},",
         "}",
-        string.format("loadstring(game:HttpGet(%q))()", HOP_LOADSTRING_URL),
+        string.format("loadstring(game:HttpGet(%q))()", cacheBustedUrl(HOP_LOADSTRING_URL)),
     }
     return table.concat(lines, "\n")
 end
@@ -10598,7 +10606,7 @@ Tabs.PlayerSpy:AddButton({
             string.format("  webhookUrl = %q, notifySecret = %q,",
                 tostring(cfg.webhookUrl or ""), tostring(cfg.notifySecret or "")),
             "}",
-            string.format("loadstring(game:HttpGet(%q))()", OHIO_LOADSTRING_URL),
+            string.format("loadstring(game:HttpGet(%q))()", cacheBustedUrl(OHIO_LOADSTRING_URL)),
         }
         local text = table.concat(lines, "\n")
         local ok = false
