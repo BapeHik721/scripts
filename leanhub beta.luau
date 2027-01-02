@@ -4880,6 +4880,32 @@ local function safeStep()
     local modelName = tostring(entry.model.Name)
     local failCount = FS.safeFailCount[entry.model] or 0
 
+    -- Сундуки "Crack Chest" требуют отмычку: покупаем одну, если ни одной нет.
+    if countOwned("Lockpick") < 1 then
+        print("[LeanHub] нет отмычек — покупаю")
+        FS.dbg("SAFE", "no lockpick, buying", "chest=", modelName, "ctx=", FS.dbgContext())
+        Buyer.ensure("Lockpick", 1)
+        if countOwned("Lockpick") < 1 then
+            FS.safeCd[entry.model] = os.clock() + 20
+            FS.dbg("SAFE", "buy lockpick FAILED", "chest=", modelName,
+                "ctx=", FS.dbgContext(), FS.dbgInvSummary())
+            return
+        end
+    end
+
+    -- Берём отмычку в руку (промпт «Requires Lockpick»).
+    if inv and inv.items then
+        for g, it in pairs(inv.items) do
+            if it and it.name == "Lockpick" then
+                if not it.equipped then
+                    pcall(function() inv.setEquipped(g) end)
+                    task.wait(0.25)
+                end
+                break
+            end
+        end
+    end
+
     -- целимся в часть с промптом (пивот модели может быть далеко от двери)
     local function promptPos(prompt)
         local parent = prompt.Parent
