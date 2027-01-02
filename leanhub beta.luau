@@ -8603,9 +8603,10 @@ task.spawn(function()
             end
         end
         if FS.stealth and FS.stealth.isEnabled() then FS.stealth.safeZone() end
-        -- не прыгаем, пока не вылутаем активный Santadrop/Airdrop (до 55 c)
+        -- не прыгаем, пока не вылутаем активный Santadrop/Airdrop (до 110 c:
+        -- самолёт/парашют + 4 удержания по 10 c для Santadrop)
         if FS.airdropLootPending and cfg.autoAirdrop then
-            local airdropDeadline = os.clock() + 55
+            local airdropDeadline = os.clock() + 110
             while not stopped and hopMode and getgenv().__OhioFarmEpoch == MY_EPOCH
                 and os.clock() < airdropDeadline and FS.airdropLootPending() do
                 local did = hopTickOnce()
@@ -9292,6 +9293,20 @@ do
             local maxLoots = (mname:find("santa", 1, true) or aname:find("santa", 1, true)) and 4 or 2
             local part = prompt.Parent
             local ppos = (part and part:IsA("BasePart") and part.Position) or modelPosOf(model) or Vector3.zero
+            -- Аирдроп сначала летит на самолёте/парашюте: промпт уже включён,
+            -- но сервер отклоняет удержание. Ждём, пока объект остановится.
+            if ms.lastPos and (ppos - ms.lastPos).Magnitude <= 0.35 then
+                ms.stableAt = ms.stableAt or os.clock()
+                if os.clock() - ms.stableAt < 0.4 then
+                    ms.nextAt = os.clock() + 0.15
+                    return false
+                end
+            else
+                ms.lastPos = ppos
+                ms.stableAt = nil
+                ms.nextAt = os.clock() + 0.25
+                return false
+            end
             local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
             local myPos = hrp and hrp.Position or playerPos()
             local maxDist = tonumber(prompt.MaxActivationDistance) or 10
@@ -9358,7 +9373,12 @@ do
             if changed or gone then
                 ms.fires += 1
                 ms.fails = 0
-                if gone or ms.fires >= maxLoots then ms.done = true else ms.nextAt = os.clock() + 0.45 end
+                if gone or ms.fires >= maxLoots then
+                    ms.done = true
+                    st.pendingDropUntil = 0
+                else
+                    ms.nextAt = os.clock() + 0.05
+                end
                 print("[LeanHub] airdrop: лут получен (" .. tostring(model.Name) .. ")")
                 FS.dbg("AIRDROP", "looted", "model=", tostring(model.Name),
                     "fromSpot=", tostring(not moved), "fires=", tostring(ms.fires), "/", tostring(maxLoots),
@@ -9367,7 +9387,12 @@ do
                 return true
             end
             ms.fails += 1
-            if ms.fails >= 3 then ms.done = true else ms.nextAt = os.clock() + 1.5 end
+            if ms.fails >= 3 then
+                ms.done = true
+                st.pendingDropUntil = 0
+            else
+                ms.nextAt = os.clock() + 1.5
+            end
             FS.dbg("AIRDROP", "loot attempt no effect", "model=", tostring(model.Name),
                 "dist=", string.format("%.0f", dist), "maxDist=", tostring(maxDist),
                 "fired=", tostring(ok and fired), "fromSpot=", tostring(not moved),
@@ -9386,13 +9411,14 @@ do
                     return false
                 end
                 if lootOne(model) then
-                    st.nextLootAt = os.clock() + 0.35
+                    st.nextLootAt = os.clock() + 0.05
                     return true
                 end
             end
         end
 
-        if now >= (st.nextThrowAt or 0) then
+        if now >= (st.nextThrowAt or 0)
+            and not (st.pendingDropUntil and now < st.pendingDropUntil) then
             local guid, item
             for g, it in pairs(inv.items or {}) do
                 if it and not it.isStashed
@@ -9417,6 +9443,8 @@ do
                     local d = (info.origin and info.target) and (info.origin - info.target).Magnitude or 0
                     if d > 0 and info.throwDist then d = math.min(d, info.throwDist) end
                     if okThrow then
+                        -- ждём появления/приземления аирдропа до ~50 c
+                        st.pendingDropUntil = os.clock() + 50
                         FS.dbg("AIRDROP", "throw", "item=", item.name, "guid=", guid,
                             "ok=", tostring(okThrow),
                             "ammo=", tostring(info.ammoBefore) .. "->" .. tostring(info.ammoAfter),
@@ -9432,7 +9460,7 @@ do
                 end
                 -- не бросаем следующие маркеры, пока первый аирдроп ещё не
                 -- приземлился/лутается (Santadrop требует до 4 сборов)
-                st.nextThrowAt = os.clock() + 30
+                st.nextThrowAt = os.clock() + 45
                 return true
             end
         end
@@ -9442,10 +9470,14 @@ do
     -- Есть ли ещё не вылутанный/не обработанный аирдроп (для задержки хопа).
     FS.airdropLootPending = function()
         if not cfg.autoAirdrop or stopped or dead() then return false end
+        local st = FS.airdropState
+        local now = os.clock()
+        if type(st) == "table" and st.pendingDropUntil and now < st.pendingDropUntil then
+            return true
+        end
         local gameFolder = workspace:FindFirstChild("Game")
         local ap = gameFolder and gameFolder:FindFirstChild("Airdrops")
         if not ap then return false end
-        local st = FS.airdropState
         local models = type(st) == "table" and st.models or nil
         for _, model in ipairs(ap:GetChildren()) do
             local ms = models and models[model]
