@@ -2201,8 +2201,13 @@ do
     end
 
     function FS.refreshFarmFriends(reason)
+        if FS.friendCheckRunning and FS.friendCheckStartedAt
+            and (os.clock() - FS.friendCheckStartedAt) > 60 then
+            FS.friendCheckRunning = false -- зависший старый вызов не должен блокировать проверки навсегда
+        end
         if FS.friendCheckRunning then return false end
         FS.friendCheckRunning = true
+        FS.friendCheckStartedAt = os.clock()
         local okRun, runErr = pcall(function()
             local known, knownCount = collectKnownAccounts()
             if FS.dbg then
@@ -2331,7 +2336,7 @@ do
                     "reason=", tostring(reason or ""), "err=", tostring(runErr))
             end
         end
-        FS.friendCheckDone = true
+        FS.friendsCheckDone = true
         FS.friendCheckRunning = false
         return true
     end
@@ -2341,7 +2346,15 @@ do
     end
 
     function FS.isFriendsCheckPending()
-        return cfg.blockFarmOnFriends ~= false and FS.friendsCheckDone ~= true
+        if cfg.blockFarmOnFriends == false then return false end
+        if FS.friendsCheckDone == true then return false end
+        -- Если GetFriendsAsync завис (сеть/API Roblox), не держим фарм вечно:
+        -- после 15 секунд ожидания считаем проверку незавершённой, но не блокирующей.
+        if FS.friendCheckRunning and FS.friendCheckStartedAt
+            and (os.clock() - FS.friendCheckStartedAt) > 15 then
+            return false
+        end
+        return true
     end
 
     FS.friendsCheckDone = nil
